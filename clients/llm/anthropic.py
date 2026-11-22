@@ -1,4 +1,4 @@
-"""Anthropic-backed LLM client: server-side fallbacks, `web_fetch`, vision & `pause_turn` resumption."""
+"""Anthropic-backed LLM client: server-side fallbacks, `web_search`, `web_fetch`, vision & `pause_turn` resumption."""
 
 from typing import ClassVar, List, Optional, Type
 
@@ -11,6 +11,12 @@ from .base import BaseLLMClient, LLMRefusalError
 
 class AnthropicClient(BaseLLMClient):
     """Answers `@bro` prompts with Claude, via the Anthropic SDK's `AsyncAnthropic` client."""
+
+    # Anthropic's server-side web search tool, attached to every request and left to the model's
+    # judgement (steered by `BaseLLMClient._search_prompt`, capped by `WEB_SEARCH_MAX_USES`). It is
+    # not pinned to any domain. The `_20260209` variant filters results with code execution
+    # server-side, as `web_fetch` does, so no `code_execution` tool is declared alongside either.
+    WEB_SEARCH_TOOL_TYPE = "web_search_20260209"
 
     # Anthropic's server-side web fetch tool. It can only retrieve URLs already present in the
     # conversation, and is attached only when the message tagging the bot carries one (see
@@ -59,7 +65,8 @@ class AnthropicClient(BaseLLMClient):
         :param messages: The input messages to send to the LLM
         :param max_tokens: Maximum number of tokens to generate, including thinking
         :param Optional[list] fetch_hosts: Hosts the LLM may read with the web fetch tool. Empty or
-            omitted means the tool is not offered at all, so no link can be fetched.
+            omitted means the fetch tool is not offered at all, so no link can be fetched. Web
+            search is offered either way.
         :param Optional[str] chat_message: The raw message which tagged the bot, used to decide
             whether this prompt is about an image. Omitted means no image is ever attached.
         :param Optional[str] room_name: Room the prompt was sent from, used to pick that room's
@@ -80,18 +87,25 @@ class AnthropicClient(BaseLLMClient):
             "betas": [self.beta],
             "fallbacks": "default",
         }
+        request["tools"] = [
+            {
+                "type": self.WEB_SEARCH_TOOL_TYPE,
+                "name": self.SEARCH_TOOL_NAME,
+                "max_uses": self.WEB_SEARCH_MAX_USES,
+            }
+        ]
         if fetch_hosts:
-            request["tools"] = [
+            request["tools"].append(
                 {
                     "type": self.WEB_FETCH_TOOL_TYPE,
                     "name": "web_fetch",
                     "max_uses": self.WEB_FETCH_MAX_USES,
-                    # Pinning the tool to the hosts the user handed us means a fetched page can't
-                    # walk the bot off to a URL nobody in chat asked about.
+                    # Pinning the tool to the hosts the user handed us means neither a fetched page
+                    # nor a search result can walk the bot off to a URL nobody in chat asked about.
                     "allowed_domains": fetch_hosts,
                     "max_content_tokens": self.WEB_FETCH_MAX_CONTENT_TOKENS,
                 }
-            ]
+            )
         if images:
             request["messages"] = self._attach_images(messages, images)
             request["system"] += self.vision_prompt
@@ -179,9 +193,13 @@ class AnthropicClient(BaseLLMClient):
         """
         Pull the reply out of a response whose content may hold more than the reply.
 
-        Thinking, fallback and web fetch blocks carry no reply text, and a turn which used a tool
+        Thinking, fallback, search and fetch blocks carry no reply text, and a turn which used a tool
         also opens with a throwaway preamble ("lemme peep that link") *before* the tool call. Only
         the text after the final non-text block is the answer, so everything earlier is dropped.
+
+        An answer drawn from search results arrives split into several text blocks at each citation
+        boundary, often mid-sentence, with each fragment carrying its own whitespace. Those are
+        concatenated as-is; only uncited blocks are separate paragraphs.
 
         :param message: Response returned by the Anthropic API.
 
@@ -191,7 +209,9 @@ class AnthropicClient(BaseLLMClient):
             (index for index, block in enumerate(message.content) if block.type != "text"),
             default=-1,
         )
-        reply = "\n\n".join(block.text for block in message.content[last_non_text + 1 :])
+        blocks = message.content[last_non_text + 1 :]
+        separator = "" if any(getattr(block, "citations", None) for block in blocks) else "\n\n"
+        reply = separator.join(block.text for block in blocks)
         return reply or None
 
     @staticmethod

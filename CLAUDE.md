@@ -149,9 +149,19 @@ The two providers differ in shape and in what they let you tune:
 - **ChatGPT** attaches `input_image` parts at `detail: "low"` (~85 tokens each) — an explicit, cheap-vision knob with no equivalent on the other side.
 - **Claude** attaches `image` content blocks with a `url` source and fetches the image itself, the same way `web_fetch` fetches a page. There is no `detail` knob: token cost scales with the image's own resolution instead, so `VISION_MAX_IMAGES` is the only lever controlling vision's cost on this path.
 
+#### Web search
+
+Both providers carry an **open, unpinned web search tool on every request**, and the model decides whether to use it. `BaseLLMClient.WEB_SEARCH_MAX_USES` caps it: Claude's `web_search_20260209` gets it as `max_uses`, and ChatGPT's `web_search` gets it as `max_tool_calls`. Because `max_tool_calls` counts every hosted call, link reads and searches share that budget on ChatGPT.
+
+When to search is steered by prose, not code. `_search_prompt` (rule 14, appended to *every* persona by `system_prompt`) lists what justifies a search (scores, results, transfers, news, prices, anything recent or explicitly asked for) and what doesn't (banter, roasts, opinions, settled facts, anything the chat history answers). `search_prompt()` stamps it with today's date, so the model can tell whether something could be newer than its training. Tune that list first if the bot searches too much or too little; Claude's `effort` is the secondary lever, since lower effort makes fewer tool calls.
+
+- Search answers on Claude arrive split into text blocks at each citation, often mid-sentence. `_reply_text` concatenates them with no separator whenever any block carries `citations`.
+- Search does **not** unlock `web_fetch`. That tool stays pinned to `fetchable_hosts`, so a URL found in search results can't be fetched unless its host was handed over.
+- Search queries are written from the room's chat, so they leave the room even under `store=False`.
+
 #### Reading links
 
-The LLM can read a link **only when the message tagging the bot carries that link itself** (images are the exception — see Vision above). `BaseLLMClient.fetchable_hosts` strips quoted text (a quoted link is not the sender's own ask) and returns the hosts of any URLs left; each subclass then attaches its own tool scoped to those hosts. With no link in the prompt the tool is omitted from the request entirely, so links merely sitting in `room.history` can never be fetched — this is why `_respond_llm_prompt` takes the triggering `chat_message` separately from the history. The extra persona rule naming the tool (`link_prompt`) is appended only on the requests which carry it.
+The LLM can read a link **only when the message tagging the bot carries that link itself** (images are the exception — see Vision above). This governs *fetching a specific URL*; open web search (above) is separate and always available. `BaseLLMClient.fetchable_hosts` strips quoted text (a quoted link is not the sender's own ask) and returns the hosts of any URLs left; Claude then attaches `web_fetch` scoped to those hosts; with no link in the prompt it is omitted entirely, so links merely sitting in `room.history` can never be fetched — this is why `_respond_llm_prompt` takes the triggering `chat_message` separately from the history. The extra persona rule (`link_prompt`) is appended only when a link was handed over. ChatGPT has no exact-URL fetch, so there the link changes only the rules, not the tool (see below).
 
 Both providers parse the reply the same way: it is whatever follows the **last non-text block** (Claude) or **last non-message output item** (ChatGPT), never the first — a turn that used a tool opens with a throwaway preamble before the tool call, and the answer comes after the results.
 
@@ -161,9 +171,9 @@ Claude uses the server-side `web_fetch` tool, pinned via `allowed_domains`:
 - A tool loop which hits its iteration cap stops with `stop_reason == "pause_turn"`; the turn is re-sent unchanged (no extra user message) up to `MAX_PAUSE_TURN_RESUMES` times.
 - A blocked host comes back as a `web_fetch_tool_result` whose content is `web_fetch_tool_result_error` with `error_code: "url_not_allowed"` — an ordinary HTTP 200, not a raised exception.
 
-ChatGPT uses the hosted `web_search` tool, pinned via `filters.allowed_domains`:
+ChatGPT reads links with the same unfiltered `web_search` tool it always carries:
 
-- It is a *search* scoped to the host, not a fetch of that exact URL, so the model may answer from a neighbouring page on the same site. This is the closest analogue OpenAI offers.
+- It is a *search*, not a fetch of that exact URL, so the model may answer from a neighbouring page or another site. This is the closest analogue OpenAI offers. A link in room history isn't fetched, but nothing stops a search from landing on its site.
 - The hosted tool loop runs to completion server-side, so there is no `pause_turn` to resume; it is bounded up-front with `max_tool_calls`.
 
 ### YouTube Lookups
@@ -274,6 +284,24 @@ happens to fail; a comparison missing either side is simply omitted rather than 
 - **Last meeting** rides along on the head-to-head fetch already made for the inline series badge
   (`fetch_head_to_head`'s `lastMeeting`, the newest entry in that endpoint's `matches` list) rather
   than costing a second request.
+
+### Change-or-Stay Polls
+
+`!change` / `!stay` (`commands/polls/change.py`) run a per-room poll in two Redis keys:
+`changeorstay:<room>:open`, claimed with `SET NX` and holding the epoch second voting ends, and
+`changeorstay:<room>`, a voter -> vote hash written with `HSETNX` so each user votes once.
+
+- **The bot closes the poll, not Redis.** Only the vote which wins the `SET NX` reports
+  `started=True`, and `create_message` then schedules `Bot._close_change_poll` via
+  `chatango.Client.add_task`. That task sleeps `CHANGE_POLL_DURATION`, then calls
+  `close_change_poll`, which reads and deletes both keys in one transaction, and posts the results
+  to the room. Results can't be read when the TTL runs out (the hash is already gone by then), and
+  an rq worker can't pickle a `Room`, which is why neither of those drives it.
+- **The TTL is only a safety net.** Both keys expire `CHANGE_POLL_EXPIRY_GRACE` seconds after the
+  poll ends, so a restart mid-poll can't wedge a room. That poll's results are lost, and the next
+  vote to open a poll clears any orphaned votes.
+- **Never let the closer raise.** `complete_tasks` gathers every `add_task` task, so an exception
+  escaping `_close_change_poll` would reach the bot's run loop. It logs and swallows everything.
 
 ### Room Privileges
 

@@ -9,13 +9,14 @@ from chatango import Room, RoomMessage, User
 from emoji import emojize
 from logger import LOGGER
 
-from broiestbot.commands import (  # get_crypto_chart,
+from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner,
     aafk_league_table_standings,
     all_leagues_golden_boot,
     bach_gang_counter,
     basic_message,
     blaze_time_remaining,
     change_or_stay_vote,
+    close_change_poll,
     covid_cases_usa,
     create_wiki_preview,
     epl_golden_boot,
@@ -36,13 +37,12 @@ from broiestbot.commands import (  # get_crypto_chart,
     footy_today_fixtures_odds,
     footy_upcoming_fixtures,
     gcs_count_images_in_bucket,
-    generate_llm_response,
     generate_link_preview,
+    generate_llm_response,
     generate_twitter_preview,
     generate_youtube_video_preview,
     get_all_live_twitch_streams,
     get_crypto_price,
-    # get_current_show,
     get_current_weather,
     get_english_definition,
     get_english_translation,
@@ -74,13 +74,13 @@ from broiestbot.commands import (  # get_crypto_chart,
     today_sumo_matches,
     today_upcoming_fixtures,
     tovala_counter,
-    # tuner,
     upcoming_nba_games,
     upcoming_sumo_matches,
     wiki_summary,
 )
 from config import (
     BUND_LEAGUE_ID,
+    CHANGE_POLL_DURATION,
     CHATANGO_BOT_MENTION_REGEX,
     CHATANGO_IGNORED_IPS,
     CHATANGO_IGNORED_USERS,
@@ -165,6 +165,32 @@ class Bot(chatango.Client):
                 f"Joined room `{room.name}` without mod privileges; "
                 "bans, message deletion & user IP persistence are disabled there."
             )
+
+    async def _close_change_poll(self, room_name: str, delay: float = CHANGE_POLL_DURATION) -> None:
+        """
+        Wait out a change-or-stay poll, then close it and post its results to the room.
+
+        Runs as a background task under `chatango.Client.add_task`, whose `complete_tasks` gathers
+        every task: an exception escaping here would surface in the bot's run loop, so every
+        failure is logged and swallowed instead.
+
+        :param str room_name: Room whose poll is closing, as `create_message` receives it.
+        :param float delay: Seconds to wait before closing.
+
+        :returns: None
+        """
+        await asyncio.sleep(delay)
+        try:
+            results = await asyncio.to_thread(close_change_poll, room_name)
+            if not results:
+                return
+            room = next((room for room in self.rooms.values() if room.name.lower() == room_name), None)
+            if room is None:
+                LOGGER.warning(f"Change-or-stay poll closed in `{room_name}`, but the bot is no longer in that room.")
+                return
+            await room.send_message(results, use_html=True)
+        except Exception as e:
+            LOGGER.exception(f"Failed to close change-or-stay poll in `{room_name}`: {e}")
 
     async def on_mod_added(self, room: Room, user: User) -> None:
         """
@@ -353,9 +379,14 @@ class Bot(chatango.Client):
         elif cmd_type == "imagecount":
             return await asyncio.to_thread(gcs_count_images_in_bucket, content)
         elif cmd_type == "changeorstayvote" and room_name and user_name:
-            return await asyncio.to_thread(change_or_stay_vote, user_name, content)
-        elif cmd_type == "changeorstay" and user_name:
-            return await asyncio.to_thread(get_live_poll_results, user_name)
+            reply, started = await asyncio.to_thread(change_or_stay_vote, user_name, content, room_name)
+            if started:
+                # `add_task` holds a strong reference until the task finishes; a bare
+                # `create_task` could be garbage-collected mid-sleep and never post results.
+                self.add_task(self._close_change_poll(room_name))
+            return reply
+        elif cmd_type == "changeorstay" and room_name and user_name:
+            return await asyncio.to_thread(get_live_poll_results, user_name, room_name)
         elif cmd_type == "odds":
             return await get_odds(content)
         elif cmd_type == "bachcount" and args and user_name:

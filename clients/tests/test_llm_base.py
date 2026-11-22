@@ -1,5 +1,6 @@
 """Tests for the provider-agnostic half of the LLM client, shared by both providers."""
 
+from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -67,8 +68,8 @@ def test_providers_share_one_persona(client_class):
 def test_link_rules_are_appended_only_when_a_link_is_handed_over(client_class):
     """The link-reading rules ride along with the tool, and never without it."""
     client = client_class()
-    assert client.system_prompt() == client.base_prompt
-    assert client.system_prompt([]) == client.base_prompt
+    assert client.system_prompt() == client.base_prompt + client.search_prompt()
+    assert client.system_prompt([]) == client.base_prompt + client.search_prompt()
     with_link = client.system_prompt(["example.com"])
     assert client.base_prompt in with_link
     # Each provider's rules must name that provider's own tool.
@@ -119,8 +120,8 @@ def test_room_defaults_to_base_prompt(client_class):
     """A room which never switched modes always gets the default persona."""
     client = client_class()
     assert client.active_mode("room-a") is None
-    assert client.system_prompt(room_name="room-a") == client.base_prompt
-    assert client.system_prompt() == client.base_prompt  # no room_name at all
+    assert client.system_prompt(room_name="room-a") == client.base_prompt + client.search_prompt()
+    assert client.system_prompt() == client.base_prompt + client.search_prompt()  # no room_name at all
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
@@ -139,10 +140,10 @@ def test_activating_a_mode_swaps_the_persona_for_that_room(client_class, mode, p
     client = client_class()
     client.activate_mode("room-a", mode)
     assert client.active_mode("room-a") == mode
-    assert client.system_prompt(room_name="room-a") == getattr(client, prompt_attr)
+    assert client.system_prompt(room_name="room-a") == getattr(client, prompt_attr) + client.search_prompt()
     # An untouched room is unaffected.
     assert client.active_mode("room-b") is None
-    assert client.system_prompt(room_name="room-b") == client.base_prompt
+    assert client.system_prompt(room_name="room-b") == client.base_prompt + client.search_prompt()
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
@@ -152,7 +153,7 @@ def test_activating_a_second_mode_replaces_the_first(client_class):
     client.activate_mode("room-a", "dubs")
     client.activate_mode("room-a", "cryptkeeper")
     assert client.active_mode("room-a") == "cryptkeeper"
-    assert client.system_prompt(room_name="room-a") == client.cryptkeeper_prompt
+    assert client.system_prompt(room_name="room-a") == client.cryptkeeper_prompt + client.search_prompt()
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
@@ -170,7 +171,7 @@ def test_deactivating_a_mode_restores_the_base_prompt(client_class):
     client.activate_mode("room-a", "dubs")
     client.deactivate_mode("room-a", "dubs")
     assert client.active_mode("room-a") is None
-    assert client.system_prompt(room_name="room-a") == client.base_prompt
+    assert client.system_prompt(room_name="room-a") == client.base_prompt + client.search_prompt()
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
@@ -196,7 +197,37 @@ def test_active_mode_persona_still_gets_link_rules(client_class):
     client = client_class()
     client.activate_mode("room-a", "dubs")
     with_link = client.system_prompt(["example.com"], room_name="room-a")
-    assert with_link == client.dubs_prompt + client.link_prompt
+    assert with_link == client.dubs_prompt + client.search_prompt() + client.link_prompt
+
+
+# Web search rules
+# -------------------------------------------------
+
+
+@pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
+def test_search_rules_are_dated_today(client_class):
+    """Without today's date the model can't judge whether an answer could be stale."""
+    today = date.today()
+    rules = client_class().search_prompt()
+    assert f"{today:%B} {today.day}, {today.year}" in rules
+    assert "{today}" not in rules
+
+
+@pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
+def test_search_rules_name_the_tool_and_both_sides_of_the_line(client_class):
+    client = client_class()
+    rules = client.search_prompt()
+    assert f"`{client.SEARCH_TOOL_NAME}`" in rules
+    assert "Search for:" in rules and "Do NOT search for:" in rules
+
+
+@pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
+def test_every_persona_gets_the_search_rules(client_class):
+    """The tool rides on every request, so every persona must carry the rules for using it."""
+    client = client_class()
+    for mode in client._mode_prompts:
+        client.activate_mode("room-a", mode)
+        assert client.system_prompt(room_name="room-a").endswith(client.search_prompt())
 
 
 # Alt modes — TTL since the room's latest mention
@@ -236,7 +267,7 @@ def test_mode_silently_reverts_once_its_ttl_lapses(client_class, clock):
     client.activate_mode("room-a", "dubs")
     clock.now += LLM_MODE_TTL
     assert client.active_mode("room-a") is None
-    assert client.system_prompt(room_name="room-a") == client.base_prompt
+    assert client.system_prompt(room_name="room-a") == client.base_prompt + client.search_prompt()
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
@@ -259,7 +290,7 @@ def test_mention_after_the_ttl_does_not_revive_the_mode(client_class, clock):
     client.activate_mode("room-a", "dubs")
     clock.now += LLM_MODE_TTL
     assert client.refresh_mode("room-a") is None
-    assert client.system_prompt(room_name="room-a") == client.base_prompt
+    assert client.system_prompt(room_name="room-a") == client.base_prompt + client.search_prompt()
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())

@@ -1,4 +1,4 @@
-"""Tests for link-gated web fetch, vision & reply parsing in the Anthropic LLM client."""
+"""Tests for web search, link-gated web fetch, vision & reply parsing in the Anthropic LLM client."""
 
 import asyncio
 from types import SimpleNamespace
@@ -18,8 +18,13 @@ def client() -> AnthropicClient:
     return AnthropicClient()
 
 
-def text_block(text: str) -> SimpleNamespace:
-    return SimpleNamespace(type="text", text=text)
+def text_block(text: str, citations=None) -> SimpleNamespace:
+    return SimpleNamespace(type="text", text=text, citations=citations)
+
+
+def tool_of_type(request: dict, tool_type: str):
+    """The request's tool of the given type, if it carries one."""
+    return next((tool for tool in request.get("tools", []) if tool["type"] == tool_type), None)
 
 
 def response(*content, stop_reason: str = "end_turn") -> SimpleNamespace:
@@ -55,22 +60,30 @@ def call(client: AnthropicClient, *responses, messages=None, **kwargs) -> tuple:
     return reply, requests
 
 
-# Tool attachment — off unless a host was explicitly handed over
+# Tool attachment — search always, fetch only for a host explicitly handed over
 # -------------------------------------------------
 
 
-def test_tool_is_omitted_without_hosts(client):
-    """With no link in the prompt, the request carries no tool, so nothing can be fetched."""
+def test_search_rides_on_every_request(client):
+    """With no link in the prompt, the only tool is web search, left to the model's judgement."""
     _, requests = call(client, response(text_block("sup")))
-    assert "tools" not in requests[0]
-    assert requests[0]["system"] == client.base_prompt
+    assert requests[0]["tools"] == [
+        {"type": client.WEB_SEARCH_TOOL_TYPE, "name": "web_search", "max_uses": client.WEB_SEARCH_MAX_USES}
+    ]
+    assert requests[0]["system"] == client.base_prompt + client.search_prompt()
+
+
+def test_search_does_not_unlock_fetch(client):
+    """Search results carry URLs; without a host handed over, there is no fetch tool to follow them."""
+    _, requests = call(client, response(text_block("sup")))
+    assert tool_of_type(requests[0], client.WEB_FETCH_TOOL_TYPE) is None
 
 
 def test_tool_is_pinned_to_the_given_hosts(client):
     """The web fetch tool is scoped to exactly the hosts the user handed over."""
     _, requests = call(client, response(text_block("sup")), fetch_hosts=["example.com"])
-    tool = requests[0]["tools"][0]
-    assert tool["type"] == client.WEB_FETCH_TOOL_TYPE
+    assert tool_of_type(requests[0], client.WEB_SEARCH_TOOL_TYPE) is not None
+    tool = tool_of_type(requests[0], client.WEB_FETCH_TOOL_TYPE)
     assert tool["name"] == "web_fetch"
     assert tool["allowed_domains"] == ["example.com"]
     assert tool["max_uses"] == client.WEB_FETCH_MAX_USES
@@ -78,9 +91,9 @@ def test_tool_is_pinned_to_the_given_hosts(client):
 
 
 def test_empty_hosts_are_treated_as_no_hosts(client):
-    """An empty host list must not attach an unrestricted tool."""
+    """An empty host list must not attach an unrestricted fetch tool."""
     _, requests = call(client, response(text_block("sup")), fetch_hosts=[])
-    assert "tools" not in requests[0]
+    assert tool_of_type(requests[0], client.WEB_FETCH_TOOL_TYPE) is None
 
 
 # Reply parsing
@@ -113,6 +126,22 @@ def test_reply_joins_text_after_the_last_tool_block(client):
         ),
     )
     assert "first half" in reply and "second half" in reply
+
+
+def test_cited_fragments_are_rejoined_without_breaks(client):
+    """A search answer is split at each citation, mid-sentence; the fragments read back as one line."""
+    cite = [SimpleNamespace(type="web_search_result_location")]
+    reply, _ = call(
+        client,
+        response(
+            SimpleNamespace(type="server_tool_use", name="web_search"),
+            SimpleNamespace(type="web_search_tool_result"),
+            text_block("Liverpool won "),
+            text_block("3-1", citations=cite),
+            text_block(" at Anfield, bro"),
+        ),
+    )
+    assert reply.strip() == "Liverpool won 3-1 at Anfield, bro"
 
 
 def test_reply_without_tool_blocks_is_unchanged(client):
@@ -272,7 +301,8 @@ def test_images_and_web_fetch_coexist(client):
     """A prompt with both a picture and a link gets both capabilities, and both persona rules."""
     _, requests = make_mixed_call(client, response(text_block("ok")))
     request = requests[0]
-    assert request["tools"][0]["type"] == client.WEB_FETCH_TOOL_TYPE
+    assert tool_of_type(request, client.WEB_FETCH_TOOL_TYPE) is not None
+    assert tool_of_type(request, client.WEB_SEARCH_TOOL_TYPE) is not None
     assert client.link_prompt in request["system"]
     assert client.vision_prompt in request["system"]
     assert [block["source"]["url"] for block in image_blocks(request)] == [IMAGE]

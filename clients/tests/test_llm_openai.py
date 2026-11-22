@@ -62,7 +62,7 @@ def test_request_targets_the_responses_api(client):
     """The persona rides in `instructions`, the history in `input`, and nothing is retained."""
     _, request = call(client, response(message(text_part("sup"))))
     assert request["model"] == client.model
-    assert request["instructions"] == client.base_prompt
+    assert request["instructions"] == client.base_prompt + client.search_prompt()
     assert request["input"] == [{"role": "user", "content": "hi"}]
     assert request["reasoning"] == {"effort": client.REASONING_EFFORT}
     assert request["store"] is False
@@ -77,31 +77,31 @@ def test_max_tokens_is_forwarded(client):
     assert request["max_output_tokens"] == 512
 
 
-# Tool attachment — off unless a host was explicitly handed over
+# Tool attachment — open search on every request
 # -------------------------------------------------
 
+SEARCH_TOOL = {"type": OpenAIClient.WEB_SEARCH_TOOL_TYPE, "search_context_size": OpenAIClient.WEB_SEARCH_CONTEXT_SIZE}
 
-def test_tool_is_omitted_without_hosts(client):
-    """With no link in the prompt, the request carries no tool, so nothing can be read."""
+
+def test_search_rides_on_every_request(client):
+    """With no link in the prompt, the model still gets an unfiltered search, capped by the shared limit."""
     _, request = call(client, response(message(text_part("sup"))))
-    assert "tools" not in request
-    assert request["instructions"] == client.base_prompt
+    assert request["tools"] == [SEARCH_TOOL]
+    assert request["max_tool_calls"] == client.WEB_SEARCH_MAX_USES
+    assert client.link_prompt not in request["instructions"]
 
 
-def test_tool_is_pinned_to_the_given_hosts(client):
-    """The web search tool is scoped to exactly the hosts the user handed over."""
+def test_a_link_adds_rules_not_a_second_tool(client):
+    """A handed-over link is read with the same open search; only the persona rules change."""
     _, request = call(client, response(message(text_part("sup"))), fetch_hosts=["example.com"])
-    tool = request["tools"][0]
-    assert tool["type"] == client.WEB_SEARCH_TOOL_TYPE
-    assert tool["filters"] == {"allowed_domains": ["example.com"]}
-    assert request["max_tool_calls"] == client.WEB_SEARCH_MAX_CALLS
+    assert request["tools"] == [SEARCH_TOOL]
+    assert request["max_tool_calls"] == client.WEB_SEARCH_MAX_USES
     assert client.link_prompt in request["instructions"]
 
 
 def test_empty_hosts_are_treated_as_no_hosts(client):
-    """An empty host list must not attach an unrestricted tool."""
     _, request = call(client, response(message(text_part("sup"))), fetch_hosts=[])
-    assert "tools" not in request
+    assert client.link_prompt not in request["instructions"]
 
 
 # Reply parsing
@@ -318,7 +318,7 @@ def test_images_and_web_search_coexist(client):
     _, requests = make_mixed_call(client, response(message(text_part("ok"))))
     request = requests[0]
     assert request["tools"][0]["type"] == client.WEB_SEARCH_TOOL_TYPE
-    assert request["max_tool_calls"] == client.WEB_SEARCH_MAX_CALLS
+    assert request["max_tool_calls"] == client.WEB_SEARCH_MAX_USES
     assert client.link_prompt in request["instructions"]
     assert client.vision_prompt in request["instructions"]
     assert [part["image_url"] for part in image_parts(request)] == [IMAGE]
@@ -330,7 +330,7 @@ def test_dropping_a_bad_image_keeps_web_search(client):
     _, requests = make_mixed_call(client, error, response(message(text_part("ok"))))
     retry = requests[1]
     assert retry["tools"] == requests[0]["tools"]
-    assert retry["max_tool_calls"] == client.WEB_SEARCH_MAX_CALLS
+    assert retry["max_tool_calls"] == client.WEB_SEARCH_MAX_USES
     assert client.link_prompt in retry["instructions"]
     assert client.vision_prompt not in retry["instructions"]
     assert image_parts(retry) == []

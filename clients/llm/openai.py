@@ -12,13 +12,12 @@ from .base import BaseLLMClient, LLMRefusalError
 class OpenAIClient(BaseLLMClient):
     """Answers `@bro` prompts with ChatGPT, via the OpenAI SDK's `AsyncOpenAI` client."""
 
-    # OpenAI's hosted web search tool, the nearest analogue to Anthropic's `web_fetch`. It is
-    # attached only when the message tagging the bot carries a link (see `fetchable_hosts`) and is
-    # pinned to that link's host, so the bot never goes reading a site nobody in chat posted. Note
-    # this is a *search* scoped to the host rather than a fetch of that exact URL: the model can
-    # answer from a neighbouring page on the same site.
+    # OpenAI's hosted web search tool, attached unfiltered to every request and left to the model's
+    # judgement (steered by `BaseLLMClient._search_prompt`). It doubles as the link reader — OpenAI
+    # has no fetch of an exact URL — so a link in the prompt changes only the persona rules, not the
+    # tool: the open search already reaches the link's host. `WEB_SEARCH_MAX_USES` is inherited, and
+    # because `max_tool_calls` counts every hosted call, link reads and searches share that budget.
     WEB_SEARCH_TOOL_TYPE = "web_search"
-    WEB_SEARCH_MAX_CALLS = 2
     WEB_SEARCH_CONTEXT_SIZE = "low"
 
     # Vision. `VISION_MAX_IMAGES` is inherited from `BaseLLMClient`; `low` detail keeps each image
@@ -56,8 +55,8 @@ class OpenAIClient(BaseLLMClient):
 
         :param messages: The input messages to send to the LLM
         :param max_tokens: Maximum number of tokens to generate, including reasoning
-        :param Optional[list] fetch_hosts: Hosts the LLM may read with the web search tool. Empty or
-            omitted means the tool is not offered at all, so no link can be read.
+        :param Optional[list] fetch_hosts: Hosts of links the user handed over. Non-empty adds the
+            link-reading rules to the persona; the (unfiltered) search tool is attached either way.
         :param Optional[str] chat_message: The raw message which tagged the bot, used to decide
             whether this prompt is about an image. Omitted means no image is ever attached.
         :param Optional[str] room_name: Room the prompt was sent from, used to pick that room's
@@ -77,19 +76,10 @@ class OpenAIClient(BaseLLMClient):
             # The room is private; there's no reason to leave its chat logs sitting in a dashboard.
             "store": False,
         }
-        if fetch_hosts:
-            request["tools"] = [
-                {
-                    "type": self.WEB_SEARCH_TOOL_TYPE,
-                    # Pinning the search to the hosts the user handed us means a read page can't
-                    # walk the bot off to a site nobody in chat asked about.
-                    "filters": {"allowed_domains": fetch_hosts},
-                    "search_context_size": self.WEB_SEARCH_CONTEXT_SIZE,
-                }
-            ]
-            # The hosted tool loop runs server-side to completion, so it is bounded here rather
-            # than resumed turn by turn the way Anthropic's is.
-            request["max_tool_calls"] = self.WEB_SEARCH_MAX_CALLS
+        request["tools"] = [{"type": self.WEB_SEARCH_TOOL_TYPE, "search_context_size": self.WEB_SEARCH_CONTEXT_SIZE}]
+        # The hosted tool loop runs server-side to completion, so it is bounded here rather than
+        # resumed turn by turn the way Anthropic's is.
+        request["max_tool_calls"] = self.WEB_SEARCH_MAX_USES
         if images:
             request["input"] = self._attach_images(messages, images)
             request["instructions"] += self.vision_prompt

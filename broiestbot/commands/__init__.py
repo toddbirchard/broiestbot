@@ -69,6 +69,7 @@ from .playstation import (
 from .polls import (
     bach_gang_counter,
     change_or_stay_vote,
+    close_change_poll,
     completed_poll_results,
     get_live_poll_results,
     tovala_counter,
