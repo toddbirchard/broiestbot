@@ -76,6 +76,7 @@ from .polls import (
 )
 from .previews import generate_link_preview, generate_twitter_preview
 from .sumo import today_sumo_matches, upcoming_sumo_matches
+from .television import next_tv_episode
 from .tuner import get_current_show, tuner
 
 # from .video import search_youtube_for_video

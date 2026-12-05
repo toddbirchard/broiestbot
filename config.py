@@ -1222,6 +1222,10 @@ PLAYSTATION_EAFC_2026_ID = "PPSA27360_00"
 STREAMING_SERVICE_ENDPOINT = "https://streaming-availability.p.rapidapi.com/shows/search/title"
 STREAMING_SERVICE_HEADER = "streaming-availability.p.rapidapi.com"
 
+# TVmaze
+# -------------------------------------------------
+TVMAZE_API_BASE_URL = "https://api.tvmaze.com"
+
 # OMDb
 # -------------------------------------------------
 OMDB_ENDPOINT = "http://www.omdbapi.com/"
