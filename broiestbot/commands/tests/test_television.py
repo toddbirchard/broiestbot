@@ -16,7 +16,14 @@ BOBS = {
     "name": "Bob’s Burgers",
     "network": {"name": "FOX"},
     "_embedded": {
-        "nextepisode": {"season": 16, "number": 5, "name": "An Episode", "airdate": "2027-01-10"},
+        "nextepisode": {
+            "season": 16,
+            "number": 5,
+            "name": "An Episode",
+            "airdate": "2027-01-10",
+            "airtime": "20:00",
+            "airstamp": "2027-01-11T01:00:00+00:00",
+        },
     },
 }
 
@@ -36,11 +43,14 @@ def test_variants_share_a_show_id_and_one_cached_request():
     assert {television.normalize_show_title(title) for title in variants} == {"bobsburgers"}
     assert len(set(results)) == 1
     assert "Bob’s Burgers" in results[0]
-    assert "S16E05 · An Episode · 2027-01-10 on FOX" in results[0]
+    assert "S16E05 · An Episode · Sun Jan 10, 8:00 PM ET on FOX" in results[0]
     assert "https://www.tvmaze.com/shows/107" in results[0]
     get_session.assert_awaited_once()
     assert get_session.return_value.calls[0][1].endswith("/shows/107")
-    assert get_session.return_value.calls[0][2]["params"] == {"embed": "nextepisode"}
+    assert get_session.return_value.calls[0][2]["params"] == (
+        ("embed[]", "nextepisode"),
+        ("embed[]", "previousepisode"),
+    )
 
 
 def test_search_uses_normalized_exact_title_not_first_provider_hit():
@@ -105,6 +115,55 @@ def test_special_without_episode_number_escapes_fields_and_uses_web_channel():
     assert "This &lt;Show&gt;" in reply
     assert "&lt;Special&gt; · Air date TBA on A &amp; B" in reply
     assert "S01E" not in reply
+
+
+@pytest.mark.parametrize(
+    ("episode", "expected"),
+    [
+        # Morning airtime: no zero-padded hour, and the UTC airstamp is converted to Eastern.
+        (
+            {"airdate": "2027-03-02", "airtime": "09:30", "airstamp": "2027-03-02T14:30:00+00:00"},
+            "Tue Mar 2, 9:30 AM ET",
+        ),
+        # No airtime: TVmaze's midnight-UTC placeholder must not drag the date back to the previous evening.
+        ({"airdate": "2026-12-10", "airtime": "", "airstamp": "2026-12-10T00:00:00+00:00"}, "Thu Dec 10 on"),
+        ({"airdate": None, "airtime": "", "airstamp": None}, "Air date TBA on"),
+    ],
+)
+def test_upcoming_air_time(episode, expected):
+    show = {"name": "Show", "network": {"name": "Net"}, "_embedded": {"nextepisode": {"name": "Ep", **episode}}}
+    with patch_http_session(MODULE, FakeResponse(json_data=show)):
+        assert expected in asyncio.run(television.next_tv_episode("#1"))
+
+
+@pytest.mark.parametrize(
+    ("status", "extra", "expected"),
+    [
+        ("Ended", {"ended": "2001-06-25"}, "Ended in 2001, no new episodes (TVmaze doesn't list re-runs)."),
+        ("Running", {}, "No next episode announced yet."),
+        ("To Be Determined", {}, "Not renewed or cancelled yet, no episodes scheduled."),
+        ("In Development", {}, "In development, no episodes scheduled yet."),
+        ("Something New", {}, "No upcoming episode is scheduled."),
+    ],
+)
+def test_missing_next_episode_is_explained_by_status(status, extra, expected):
+    previous = {"season": 6, "number": 22, "name": "A Friend in Need (2)", "airdate": "2001-06-25"}
+    show = {"name": "Xena", "status": status, **extra, "_embedded": {"previousepisode": previous}}
+    with patch_http_session(MODULE, FakeResponse(json_data=show)):
+        reply = asyncio.run(television.next_tv_episode("#437"))
+
+    assert f"<b>Xena</b>: {expected}" in reply
+    if status != "In Development":
+        assert "Last aired: S06E22 · A Friend in Need (2) (Jun 25, 2001)." in reply
+    assert reply.endswith("TVmaze: https://www.tvmaze.com/shows/437")
+
+
+def test_ended_show_without_previous_episode_or_end_date():
+    with patch_http_session(MODULE, FakeResponse(json_data={"name": "Pilot Only", "status": "Ended"})):
+        reply = asyncio.run(television.next_tv_episode("#9"))
+
+    assert "<b>Pilot Only</b>: Ended, no new episodes" in reply
+    assert "Last aired" not in reply
 
 
 @pytest.mark.parametrize("title", [None, "", "?!", "#42x", "#0", "a" * 121])
