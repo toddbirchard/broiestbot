@@ -64,6 +64,7 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     live_nba_games,
     mls_standings,
     nba_standings,
+    next_tv_episode,
     nontent_time_remaining,
     random_image,
     search_youtube_video,
@@ -266,6 +267,8 @@ class Bot(chatango.Client):
             return await asyncio.to_thread(wiki_summary, args)
         elif cmd_type == "imdb" and args:
             return await find_movie(args)
+        elif cmd_type == "nexttv":
+            return await next_tv_episode(args)
         elif cmd_type == "streamingshow" and args:
             return await streaming_service_show(args)
         elif cmd_type == "urban" and args:

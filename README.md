@@ -35,6 +35,25 @@ Chat commands are rows in a database table with 3 properties:
 
 Command handlers live in `broiestbot/commands/`, grouped by domain: footy, F1, NBA, NFL, MLB, sumo, betting odds, weather, images, movies, lyrics, crypto & stocks, PlayStation, polls, and more.
 
+### Next TV episode
+
+`!next <show title>` gives the next episode, air date, network or streaming service
+when known, and a link to [TVmaze](https://www.tvmaze.com/api) for attribution.
+`!next Bob’s Burgers`, `!next bobs burgers`, and `!next bobsburgers` all resolve
+to the same show. If the search is ambiguous, reply with the suggested
+`!next #<TVmaze ID>`. Other titles should use normal word spacing for search.
+The public TVmaze API requires no API key.
+
+**Enable after deploying the handler:** check whether `next` is already in use
+before adding the command row. Leave any existing row intact and pick another
+alias if needed. There is no schema change.
+
+```sql
+SELECT command, type FROM commands WHERE command = 'next';
+-- If the SELECT is empty:
+INSERT INTO commands (command, type) VALUES ('next', 'nexttv');
+```
+
 ## Getting Started
 
 ### Installation
