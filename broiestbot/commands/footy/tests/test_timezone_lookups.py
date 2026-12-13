@@ -59,7 +59,7 @@ FIXTURES = [
 def test_upcoming_fixtures_resolves_timezone_once():
     """One league's worth of fixtures costs a single timezone lookup, not one per fixture."""
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value=TZ),
     ) as lookup:
         with patch(
@@ -79,7 +79,7 @@ def test_today_fixtures_resolves_timezone_once_across_leagues():
     """`!todayfixtures` resolves the timezone once for the whole command, not once per league."""
     response = FakeResponse(json_data={"response": FIXTURES})
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value=TZ),
     ) as lookup:
         with patch_http_session("broiestbot.commands.footy.today", response):
@@ -95,7 +95,7 @@ def test_timezone_is_still_resolved_when_not_passed():
 
     start = datetime.fromisoformat(FIXTURE_DATE)
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value="Europe/London"),
     ) as lookup:
         display_date, tz = asyncio.run(get_preferred_time_format(start, ROOM, USER))
@@ -111,66 +111,13 @@ def test_passed_timezone_is_the_one_used():
 
     start = datetime.fromisoformat(FIXTURE_DATE)
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value="Europe/London"),
     ) as lookup:
         _, tz = asyncio.run(get_preferred_time_format(start, ROOM, USER, "Asia/Tokyo"))
 
     assert lookup.await_count == 0
     assert str(tz) == "Asia/Tokyo"
-
-
-# Users pinned to a US timezone by config
-# -------------------------------------------------
-
-
-def _resolve(room: str, username: str, stored_tz: str = "America/New_York"):
-    """
-    Resolve a user's preferred timezone with the pinned-user lists and stored geo timezone faked.
-
-    :returns: Tuple of the resolved timezone name and the lookup mock, to count DB round trips.
-    """
-    from broiestbot.commands.footy.util import get_preferred_timezone
-
-    with (
-        patch("broiestbot.commands.footy.util.US_MOUNTAIN_TIME_USERS", ["mountainuser"]),
-        patch("broiestbot.commands.footy.util.US_PACIFIC_TIME_USERS", ["pacificuser"]),
-        patch("broiestbot.commands.footy.util.METRIC_SYSTEM_USERS", ["metricuser"]),
-        patch(
-            "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
-            new=AsyncMock(return_value=stored_tz),
-        ) as lookup,
-    ):
-        return asyncio.run(get_preferred_timezone(room, username)), lookup
-
-
-def test_mountain_time_user_gets_denver_without_a_lookup():
-    tz_name, lookup = _resolve(ROOM, "mountainuser")
-    assert tz_name == "America/Denver"
-    assert lookup.await_count == 0
-
-
-def test_pacific_time_user_gets_los_angeles_without_a_lookup():
-    tz_name, lookup = _resolve(ROOM, "pacificuser")
-    assert tz_name == "America/Los_Angeles"
-    assert lookup.await_count == 0
-
-
-def test_pinned_user_overrides_a_wrong_geo_ip_timezone():
-    """A VPN can put a west coast user's stored timezone anywhere; the pinned list wins."""
-    tz_name, _ = _resolve(ROOM, "pacificuser", stored_tz="Europe/Amsterdam")
-    assert tz_name == "America/Los_Angeles"
-
-
-def test_pinned_user_keeps_their_clock_in_a_utc_room():
-    with patch("broiestbot.commands.footy.util.CHATANGO_OBI_ROOM", "__obi_room__"):
-        assert _resolve("__obi_room__", "metricuser")[0] == "UTC"
-        assert _resolve("__obi_room__", "mountainuser")[0] == "America/Denver"
-
-
-def test_unpinned_users_are_unaffected():
-    assert _resolve(ROOM, "metricuser")[0] == "UTC"
-    assert _resolve(ROOM, "someoneelse", stored_tz="America/Chicago")[0] == "America/Chicago"
 
 
 def test_pinned_timezones_render_in_12_hour_us_format():

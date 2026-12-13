@@ -9,8 +9,8 @@ from aiohttp import ClientError
 from http_client import get_http_session
 from logger import LOGGER
 from pytz import BaseTzInfo
-from sqlalchemy import select
 
+from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     AFCON_CUP_ID,
     AFCON_QUALIFIERS_ID,
@@ -38,13 +38,9 @@ from config import (
     METRIC_SYSTEM_USERS,
     MLS_LEAGUE_ID,
     OBOS_LIGAEN_ID,
-    TIMEZONE_US_MOUNTAIN,
-    TIMEZONE_US_PACIFIC,
     U20_ELITE_LEAGUE_ID,
     U20_WORLD_CUP_ID,
     UEFA_SUPER_CUP_ID,
-    US_MOUNTAIN_TIME_USERS,
-    US_PACIFIC_TIME_USERS,
     USL_LEAGUE_1_ID,
     USL_LEAGUE_2_ID,
     WC_QUALIFIERS_AFRICA_ID,
@@ -55,56 +51,11 @@ from config import (
     WOMENS_WORLD_CUP_ID,
     WORLD_CUP_ID,
 )
-from database import async_session
-from database.models import ChatangoUser
 
 # Clubs competing in a league, keyed by league ID -> `(expires_at, season, team IDs)`. Only a successful
 # (non-empty) fetch is cached, and a failed refresh keeps serving the last roster fetched, since a
 # roster a day (or a season) out of date beats filtering every fixture of a cup away.
 _LEAGUE_TEAMS_CACHE: Dict[int, Tuple[float, int, List[int]]] = {}
-
-
-async def lookup_user_preferred_timezone(username: str) -> Optional[str]:
-    """
-    Lookup user to determine preferred timezone.
-
-    :param str username: Chatango username.
-
-    :returns: Optional[str]
-    """
-    async with async_session() as db:
-        result = await db.execute(
-            select(ChatangoUser).where(ChatangoUser.username == username).where(ChatangoUser.ip.isnot(None))
-        )
-        user = result.scalars().first()
-    if user and user.time_zone_name is not None:
-        return user.time_zone_name
-    return None
-
-
-async def get_preferred_timezone(room: str, username: str) -> str:
-    """
-    Display fixture dates depending on preferred timezone of requesting user.
-
-    Users pinned to a US timezone by config come first, ahead of the room default: they've been
-    placed explicitly, so they keep their own clock even in a room which defaults to UTC.
-
-    :param str room: Chatango room which triggered the command.
-    :param str username: Chatango user who triggered the command.
-
-    :returns: str
-    """
-    if username in US_PACIFIC_TIME_USERS:
-        return TIMEZONE_US_PACIFIC
-    if username in US_MOUNTAIN_TIME_USERS:
-        return TIMEZONE_US_MOUNTAIN
-    if room == CHATANGO_OBI_ROOM or username in METRIC_SYSTEM_USERS:
-        return "UTC"
-    if "anon" not in username:
-        tz_string = await lookup_user_preferred_timezone(username)
-        if tz_string:
-            return tz_string
-    return "America/New_York"
 
 
 async def get_preferred_time_format(

@@ -7,6 +7,7 @@ from emoji import emojize
 from http_client import get_http_session
 from logger import LOGGER
 
+from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     FOOTY_FIXTURE_STATS_ENDPOINT,
     FOOTY_FIXTURES_ENDPOINT,
@@ -15,7 +16,6 @@ from config import (
 )
 
 from .live import fetch_live_fixtures
-from .util import get_preferred_timezone
 
 
 async def footy_stats_for_live_fixtures(room: str, username: str) -> Optional[str]:
