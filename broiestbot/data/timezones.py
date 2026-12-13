@@ -12,6 +12,7 @@ from sqlalchemy import select
 from config import (
     CHATANGO_OBI_ROOM,
     METRIC_SYSTEM_USERS,
+    TIMEZONE_UK,
     TIMEZONE_US_MOUNTAIN,
     TIMEZONE_US_PACIFIC,
     US_MOUNTAIN_TIME_USERS,
@@ -50,9 +51,9 @@ async def get_preferred_timezone(room: str, username: str) -> str:
     Precedence, first match wins:
 
     1. Users pinned to a US timezone by config (`US_PACIFIC_TIME_USERS` / `US_MOUNTAIN_TIME_USERS`).
-       They've been placed explicitly, so they keep their own clock even in a room which defaults
-       to UTC, and a VPN can't move them.
-    2. The Obi room and `METRIC_SYSTEM_USERS` get UTC.
+       They've been placed explicitly, so they keep their own clock even in the UK-default Obi room,
+       and a VPN can't move them.
+    2. The Obi room and `METRIC_SYSTEM_USERS` get UK local time (`Europe/London`, so BST in summer).
     3. The geo-IP timezone stored for a (non-anon) user, which costs a database round trip.
     4. `DEFAULT_TIMEZONE` (US Eastern).
 
@@ -66,7 +67,7 @@ async def get_preferred_timezone(room: str, username: str) -> str:
     if username in US_MOUNTAIN_TIME_USERS:
         return TIMEZONE_US_MOUNTAIN
     if room == CHATANGO_OBI_ROOM or username in METRIC_SYSTEM_USERS:
-        return "UTC"
+        return TIMEZONE_UK
     if "anon" not in username:
         tz_string = await lookup_user_preferred_timezone(username)
         if tz_string:
