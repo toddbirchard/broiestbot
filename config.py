@@ -216,6 +216,15 @@ WEATHERSTACK_API_KEY = getenv("WEATHERSTACK_API_KEY", "")
 # match "ledhed"), and so an unset value yields an empty list instead of None.
 METRIC_SYSTEM_USERS = getenv_list("METRIC_SYSTEM_USERS")
 
+# Users pinned to a US timezone for fixture start times, as comma-separated env vars parsed the same
+# way as `METRIC_SYSTEM_USERS`. These win over the geo-IP timezone stored for a user, which a VPN or a
+# mobile carrier routing through another state can get wrong. Anyone in neither list falls through to
+# that lookup, then to US Eastern. Lowercased, since `chatango-lib` lowercases every username.
+TIMEZONE_US_MOUNTAIN = "America/Denver"
+TIMEZONE_US_PACIFIC = "America/Los_Angeles"
+US_MOUNTAIN_TIME_USERS = [user.lower() for user in getenv_list("US_MOUNTAIN_TIME_USERS")]
+US_PACIFIC_TIME_USERS = [user.lower() for user in getenv_list("US_PACIFIC_TIME_USERS")]
+
 # Email
 # -------------------------------------------------
 GMAIL_EMAIL = getenv("GMAIL_EMAIL")

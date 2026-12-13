@@ -38,9 +38,13 @@ from config import (
     METRIC_SYSTEM_USERS,
     MLS_LEAGUE_ID,
     OBOS_LIGAEN_ID,
+    TIMEZONE_US_MOUNTAIN,
+    TIMEZONE_US_PACIFIC,
     U20_ELITE_LEAGUE_ID,
     U20_WORLD_CUP_ID,
     UEFA_SUPER_CUP_ID,
+    US_MOUNTAIN_TIME_USERS,
+    US_PACIFIC_TIME_USERS,
     USL_LEAGUE_1_ID,
     USL_LEAGUE_2_ID,
     WC_QUALIFIERS_AFRICA_ID,
@@ -82,11 +86,18 @@ async def get_preferred_timezone(room: str, username: str) -> str:
     """
     Display fixture dates depending on preferred timezone of requesting user.
 
+    Users pinned to a US timezone by config come first, ahead of the room default: they've been
+    placed explicitly, so they keep their own clock even in a room which defaults to UTC.
+
     :param str room: Chatango room which triggered the command.
     :param str username: Chatango user who triggered the command.
 
     :returns: str
     """
+    if username in US_PACIFIC_TIME_USERS:
+        return TIMEZONE_US_PACIFIC
+    if username in US_MOUNTAIN_TIME_USERS:
+        return TIMEZONE_US_MOUNTAIN
     if room == CHATANGO_OBI_ROOM or username in METRIC_SYSTEM_USERS:
         return "UTC"
     if "anon" not in username:
