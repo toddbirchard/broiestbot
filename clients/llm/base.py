@@ -1,6 +1,6 @@
 """Provider-agnostic half of the LLM client: persona, history formatting & link gating."""
 
-from datetime import date
+from datetime import datetime, tzinfo
 from time import monotonic
 from typing import ClassVar, Dict, List, Optional, Tuple, Type, Union
 from urllib.parse import urlparse
@@ -15,6 +15,7 @@ from config import (
     IMAGE_PROMPT_REGEX,
     IMAGE_URL_HOSTS,
     LLM_MODE_TTL,
+    TIMEZONE_US_EASTERN,
     URL_REGEX,
 )
 
@@ -38,6 +39,11 @@ class BaseLLMClient:
     #: Name of the open web search tool, as the persona prompt refers to it. Both providers call
     #: theirs this, and both attach it to every request — the model decides whether to use it.
     SEARCH_TOOL_NAME: ClassVar[str] = "web_search"
+
+    #: Timezone "today" is reckoned in when dating the search rules. The bot's server runs on UTC,
+    #: which rolls the date over at 7pm (8pm in summer) for a room that lives on Eastern time — so
+    #: an evening "@bro who plays tonight?" would otherwise be answered for tomorrow.
+    TIMEZONE: ClassVar[tzinfo] = TIMEZONE_US_EASTERN
 
     #: Searches one reply may run. Every search is a server-side round trip (and a per-search fee on
     #: both providers), so a chat reply gets very few. The persona rule asks for one; this is the hard cap.
@@ -239,11 +245,11 @@ class BaseLLMClient:
 
     def search_prompt(self) -> str:
         """
-        The web search rules, dated today.
+        The web search rules, dated today in `TIMEZONE` (US Eastern) rather than the server's clock.
 
         :returns str: The rules telling the model when a search is (and isn't) worth running.
         """
-        today = date.today()
+        today = datetime.now(self.TIMEZONE).date()
         return self._search_prompt.format(today=f"{today:%A}, {today:%B} {today.day}, {today.year}")
 
     def activate_mode(self, room_name: str, mode: str) -> None:
