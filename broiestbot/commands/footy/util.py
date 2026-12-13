@@ -38,6 +38,7 @@ from config import (
     METRIC_SYSTEM_USERS,
     MLS_LEAGUE_ID,
     OBOS_LIGAEN_ID,
+    TIMEZONE_UK,
     U20_ELITE_LEAGUE_ID,
     U20_WORLD_CUP_ID,
     UEFA_SUPER_CUP_ID,
@@ -84,7 +85,7 @@ async def get_preferred_time_format(
     if "anon" not in username and timezone_name:
         return start_time.strftime("%b %d, %H:%M"), pytz.timezone(timezone_name)
     if room == CHATANGO_OBI_ROOM or username in METRIC_SYSTEM_USERS:
-        return start_time.strftime("%b %d, %H:%M"), pytz.timezone("Europe/London")
+        return start_time.strftime("%b %d, %H:%M"), pytz.timezone(TIMEZONE_UK)
     return (
         start_time.strftime("%b %d, %l:%M%p").replace("AM", "am").replace("PM", "pm"),
         pytz.timezone(timezone_name),
@@ -100,7 +101,7 @@ def get_current_day(room: str) -> datetime:
     :returns: datetime
     """
     if room == CHATANGO_OBI_ROOM:
-        return datetime.now(tz=pytz.timezone("Europe/London"))
+        return datetime.now(tz=pytz.timezone(TIMEZONE_UK))
     return datetime.now(pytz.timezone("America/New_York"))
 
 

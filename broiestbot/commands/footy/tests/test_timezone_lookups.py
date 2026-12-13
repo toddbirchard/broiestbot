@@ -130,3 +130,16 @@ def test_pinned_timezones_render_in_12_hour_us_format():
         display_date, tz = asyncio.run(get_preferred_time_format(local, ROOM, "pinned", tz_name))
         assert str(tz) == tz_name
         assert display_date.endswith(expected_hour)
+
+
+def test_uk_timezone_renders_in_24_hour_local_time():
+    """The Obi room's `Europe/London` keeps the 24h format and follows BST, an hour ahead of UTC in summer."""
+    from broiestbot.commands.footy.util import get_preferred_time_format
+
+    local = datetime(2027, 7, 1, 18, 45, tzinfo=timezone.utc).astimezone(pytz.timezone("Europe/London"))
+    # Anons only resolve to London in the Obi room, which takes its own 24h branch.
+    with patch("broiestbot.commands.footy.util.CHATANGO_OBI_ROOM", "__obi_room__"):
+        for username in (USER, "anon1234"):
+            display_date, tz = asyncio.run(get_preferred_time_format(local, "__obi_room__", username, "Europe/London"))
+            assert str(tz) == "Europe/London"
+            assert display_date == "Jul 01, 19:45"

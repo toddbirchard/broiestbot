@@ -73,9 +73,8 @@ def test_countdown_across_spring_forward_is_real_elapsed_time():
     assert "4 hours, 20 minutes, & 00 seconds until 4:20 EDT" in reply
 
 
-def test_utc_requesters_count_down_to_420_utc():
-    """The Obi room and metric users resolve to UTC, so their 4:20 is 4:20 UTC."""
-    assert (
-        "1 hours, 20 minutes, & 00 seconds until 4:20 UTC"
-        in blaze_at(datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc), "UTC")[0]
-    )
+def test_uk_requesters_count_down_to_420_bst_in_summer():
+    """The Obi room resolves to Europe/London, so in summer its 4:20 is 15:20 UTC, not 16:20."""
+    instant = datetime(2027, 7, 1, 14, 0, tzinfo=timezone.utc)  # 3pm BST
+    assert "1 hours, 20 minutes, & 00 seconds until 4:20 BST" in blaze_at(instant, "Europe/London")[0]
+    assert "EXACTLY 420" in blaze_at(datetime(2027, 7, 1, 15, 20, 30, tzinfo=timezone.utc), "Europe/London")[0]

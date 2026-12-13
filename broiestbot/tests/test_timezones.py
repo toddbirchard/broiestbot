@@ -50,13 +50,17 @@ def test_pinned_user_overrides_a_wrong_geo_ip_timezone():
     assert resolve(ROOM, "pacificuser", stored_tz="Europe/Amsterdam")[0] == "America/Los_Angeles"
 
 
-def test_pinned_user_keeps_their_clock_in_a_utc_room():
-    assert resolve(OBI_ROOM, "someoneelse")[0] == "UTC"
+def test_pinned_user_keeps_their_clock_in_the_uk_room():
+    assert resolve(OBI_ROOM, "someoneelse")[0] == "Europe/London"
     assert resolve(OBI_ROOM, "mountainuser")[0] == "America/Denver"
 
 
-def test_metric_users_get_utc():
-    assert resolve(ROOM, "metricuser")[0] == "UTC"
+def test_obi_room_and_metric_users_get_uk_local_time_not_utc():
+    """UTC is an hour behind London all summer; these users live by GMT/BST."""
+    tz_name, lookup = resolve(ROOM, "metricuser")
+    assert tz_name == "Europe/London"
+    assert lookup.await_count == 0
+    assert resolve(OBI_ROOM, "anon1234")[0] == "Europe/London"
 
 
 def test_stored_geo_ip_timezone_is_used_for_everyone_else():
