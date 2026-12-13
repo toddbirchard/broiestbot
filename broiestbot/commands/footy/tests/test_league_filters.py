@@ -27,8 +27,10 @@ from config import (
     ELITESERIEN_LEAGUE_ID,
     ENGLAND_INT_TEAM_ID,
     ENGLISH_CHAMPIONSHIP_LEAGUE_ID,
+    ENGLISH_NATIONAL_LEAGUE_NORTH_ID,
     EPL_LEAGUE_ID,
     FA_CUP_ID,
+    FA_TROPHY_ID,
     FOOTY_FRIENDLY_NATIONS,
     FOOTY_LEAGUE_MEMBER_FILTERS,
     FOOTY_LEAGUE_TEAM_FILTERS,
@@ -36,6 +38,7 @@ from config import (
     INT_FRIENDLIES_LEAGUE_ID,
     LIGA_LEAGUE_ID,
     LIVERPOOL_TEAM_ID,
+    MACCLESFIELD_TEAM_ID,
     MLS_LEAGUE_ID,
     PHILADELPHIA_UNION_TEAM_ID,
     PRIMEIRA_LIGA_ID,
@@ -57,6 +60,13 @@ SINGLE_TEAM_LEAGUES = [
     pytest.param(
         ENGLISH_CHAMPIONSHIP_LEAGUE_ID, WREXHAM_TEAM_ID, ":England: EFL CHAMPIONSHIP", id="championship-wrexham"
     ),
+    pytest.param(
+        ENGLISH_NATIONAL_LEAGUE_NORTH_ID,
+        MACCLESFIELD_TEAM_ID,
+        ":England: :compass: NATIONAL LEAGUE NORTH",
+        id="national-league-north-macclesfield",
+    ),
+    pytest.param(FA_TROPHY_ID, MACCLESFIELD_TEAM_ID, ":sports_medal: :England: FA TROPHY", id="fa-trophy-macclesfield"),
 ]
 
 
@@ -114,6 +124,8 @@ def run_filter(fixtures: Optional[List[dict]], league_id: int) -> Optional[List[
         (LIGA_LEAGUE_ID, True),
         (MLS_LEAGUE_ID, True),
         (ENGLISH_CHAMPIONSHIP_LEAGUE_ID, True),
+        (ENGLISH_NATIONAL_LEAGUE_NORTH_ID, True),
+        (FA_TROPHY_ID, True),
         (FA_CUP_ID, True),
         (CARABOU_CUP_ID, True),
         (CLUB_FRIENDLIES_LEAGUE_ID, True),
@@ -256,7 +268,33 @@ DOMESTIC_CUPS = pytest.mark.parametrize("league_id", [FA_CUP_ID, CARABOU_CUP_ID]
 def test_domestic_cups_filtered_to_epl_clubs_config():
     """Both domestic cups are filtered to whichever clubs are in the EPL, not to a fixed list."""
     assert FOOTY_LEAGUE_MEMBER_FILTERS == {FA_CUP_ID: EPL_LEAGUE_ID, CARABOU_CUP_ID: EPL_LEAGUE_ID}
-    assert FA_CUP_ID not in FOOTY_LEAGUE_TEAM_FILTERS and CARABOU_CUP_ID not in FOOTY_LEAGUE_TEAM_FILTERS
+    assert FOOTY_LEAGUE_TEAM_FILTERS[FA_CUP_ID] == [MACCLESFIELD_TEAM_ID]
+    assert CARABOU_CUP_ID not in FOOTY_LEAGUE_TEAM_FILTERS
+
+
+def test_fa_cup_keeps_macclesfield_ties_alongside_epl_clubs():
+    """Non-league Macclesfield's FA Cup ties survive with the EPL clubs', against anyone."""
+    macclesfield_tie = build_fixture(MACCLESFIELD_TEAM_ID, OTHER_TEAM_ID, FA_CUP_ID)
+    epl_tie = build_fixture(OTHER_TEAM_ID, EPL_CLUB_ID, FA_CUP_ID)
+    lower_league_tie = build_fixture(OTHER_TEAM_ID, ANOTHER_TEAM_ID, FA_CUP_ID)
+    round_of_ties = [lower_league_tie, macclesfield_tie, epl_tie]
+    with patch_http_session("broiestbot.commands.footy.util", FakeResponse(json_data=EPL_TEAMS_RESPONSE)):
+        assert run_filter(round_of_ties, FA_CUP_ID) == [macclesfield_tie, epl_tie]
+
+
+def test_carabou_cup_not_extended_to_macclesfield():
+    """The Carabao Cup is EFL-only, so a Macclesfield tie there isn't kept for Macclesfield's sake."""
+    macclesfield_tie = build_fixture(MACCLESFIELD_TEAM_ID, OTHER_TEAM_ID, CARABOU_CUP_ID)
+    with patch_http_session("broiestbot.commands.footy.util", FakeResponse(json_data=EPL_TEAMS_RESPONSE)):
+        assert run_filter([macclesfield_tie], CARABOU_CUP_ID) == []
+
+
+def test_macclesfield_fa_cup_ties_kept_when_the_roster_cannot_be_fetched():
+    """A fixed club's ties don't depend on the EPL roster request succeeding."""
+    macclesfield_tie = build_fixture(OTHER_TEAM_ID, MACCLESFIELD_TEAM_ID, FA_CUP_ID)
+    epl_tie = build_fixture(EPL_CLUB_ID, OTHER_TEAM_ID, FA_CUP_ID)
+    with patch_http_session("broiestbot.commands.footy.util", ClientError("boom")):
+        assert run_filter([epl_tie, macclesfield_tie], FA_CUP_ID) == [macclesfield_tie]
 
 
 @DOMESTIC_CUPS

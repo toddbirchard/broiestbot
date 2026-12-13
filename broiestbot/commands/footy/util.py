@@ -167,15 +167,18 @@ async def league_filter_team_ids(league_id: int) -> Optional[List[int]]:
     """
     Resolve the clubs a league's fixtures must feature to be surfaced.
 
+    A cup filtered to another league's members can also list fixed clubs in `FOOTY_LEAGUE_TEAM_FILTERS`
+    (ie: non-league Macclesfield in the FA Cup); its ties are kept for either.
+
     :param int league_id: ID of footy league/cup.
 
     :returns: Optional[List[int]] — `None` when the league is unfiltered; empty when its clubs couldn't be fetched.
     """
-    member_league_id = FOOTY_LEAGUE_MEMBER_FILTERS.get(league_id)
-    if member_league_id is not None:
-        return await fetch_league_team_ids(member_league_id)
     team_ids = FOOTY_LEAGUE_TEAM_FILTERS.get(league_id)
-    return list(team_ids) if team_ids is not None else None
+    member_league_id = FOOTY_LEAGUE_MEMBER_FILTERS.get(league_id)
+    if member_league_id is None:
+        return list(team_ids) if team_ids is not None else None
+    return await fetch_league_team_ids(member_league_id) + list(team_ids or [])
 
 
 def fixture_features_team(fixture: dict, team_ids: Collection[int]) -> bool:

@@ -157,7 +157,7 @@ REDIS_DB = getenv("REDIS_DB")
 # Change-or-stay polls
 # -------------------------------------------------
 # Seconds a `!change` / `!stay` poll stays open before the bot posts its results.
-CHANGE_POLL_DURATION = 60
+CHANGE_POLL_DURATION = 45
 # Extra seconds a poll's Redis keys outlive the poll. The bot's timer closes (and deletes) a poll;
 # the TTL is only a safety net so a restart mid-poll can't leave one open forever.
 CHANGE_POLL_EXPIRY_GRACE = 30
@@ -342,6 +342,8 @@ IMAGE_FILE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 # since Giphy and Tenor spread their CDN across numbered nodes (`media0.giphy.com`).
 IMAGE_URL_HOSTS = (
     "i.imgur.com",
+    "imgur.com",
+    "broiestmemes.com",
     "giphy.com",
     "tenor.com",
     "i.redd.it",
@@ -351,6 +353,7 @@ IMAGE_URL_HOSTS = (
     "storage.googleapis.com",
     "lmao.love",
     "static.klipy.com",
+    "static2.klipy.com",
     "i.ytimg.com",
     "i.gyazo.com",
     "i.imgflip.com",
@@ -602,6 +605,7 @@ ENGLISH_CHAMPIONSHIP_LEAGUE_ID = 40
 ENGLISH_LEAGUE_ONE_ID = 41
 ENGLISH_LEAGUE_TWO_ID = 42
 ENGLISH_NATIONAL_LEAGUE_ID = 43
+ENGLISH_NATIONAL_LEAGUE_NORTH_ID = 50
 EUROPA_LEAGUE_ID = 2777
 UEFA_EUROPA_ID = 3
 UEFA_CONFERENCE_LEAGUE = 848
@@ -676,6 +680,8 @@ FOOTY_LEAGUES = {
     ":Germany: BUND": BUND_LEAGUE_ID,
     # ":Italy: SERIE A": SERIE_A_LEAGUE_ID,
     # ":France: LIGUE 1": LIGUE_ONE_ID,
+    ":sports_medal: :England: FA TROPHY": FA_TROPHY_ID,
+    ":England: :compass: NATIONAL LEAGUE NORTH": ENGLISH_NATIONAL_LEAGUE_NORTH_ID,
     ":United_States: MLS": MLS_LEAGUE_ID,
     # ":globe_showing_Americas: :trophy: WORLD CUP": WORLD_CUP_ID,
     # ":trophy: :shield: MLS LEAGUES CUP": MLS_LEAGUES_CUP_ID,
@@ -746,6 +752,8 @@ FOOTY_LIVE_SCORED_LEAGUES = {
     # ":trophy: :globe_showing_Americas: CONCACAF GOLD CUP": CONCACAF_GOLD_CUP_ID,
     # ":European_Union: :rainbow: UEFA DYKE EUROS": WEUROS_LEAGUE_ID,
     # ":lion: :sun: SUMMER SERIES": EPL_SUMMER_SERIES_LEAGUE_ID,
+    ":sports_medal: :England: FA TROPHY": FA_TROPHY_ID,
+    ":England: :compass: NATIONAL LEAGUE NORTH": ENGLISH_NATIONAL_LEAGUE_NORTH_ID,
     ":United_States: MLS": MLS_LEAGUE_ID,
     # ":trophy: :shield: MLS LEAGUES CUP": MLS_LEAGUES_CUP_ID,
     # ":trophy: :United_States: US OPEN CUP": US_OPEN_CUP_ID,
@@ -863,6 +871,8 @@ FOOTY_LIVE_ODDS_LEAGUES = {
     # ":globe_showing_Americas: :thumbs_down: FIFA CLUB WC (LOSERS ONLY!)": CLUB_WORLD_CUP_LEAGUE_ID,
     # ":European_Union: :rainbow: UEFA DYKE EUROS": WEUROS_LEAGUE_ID,
     # ":trophy: :globe_showing_Americas: CONCACAF GOLD CUP": CONCACAF_GOLD_CUP_ID,
+    ":England: :compass: NATIONAL LEAGUE NORTH": ENGLISH_NATIONAL_LEAGUE_NORTH_ID,
+    ":sports_medal: :England: FA TROPHY": FA_TROPHY_ID,
     ":United_States: MLS": MLS_LEAGUE_ID,
     # ":trophy: :monkey: AFCON:": AFCON_CUP_ID,
     # ":lion: :sun: SUMMER SERIES": EPL_SUMMER_SERIES_LEAGUE_ID,
@@ -903,6 +913,8 @@ FOOTY_LIVE_STATS_LEAGUES = {
     # ":trophy: :globe_showing_Americas: CONCACAF GOLD CUP": CONCACAF_GOLD_CUP_ID,
     # ":lion: :sun: SUMMER SERIES": EPL_SUMMER_SERIES_LEAGUE_ID,
     # ":European_Union: :rainbow: UEFA DYKE EUROS": WEUROS_LEAGUE_ID,
+    ":England: :compass: NATIONAL LEAGUE NORTH": ENGLISH_NATIONAL_LEAGUE_NORTH_ID,
+    ":sports_medal: :England: FA TROPHY": FA_TROPHY_ID,
     ":United_States: MLS": MLS_LEAGUE_ID,
     # ":trophy: :monkey: AFCON:": AFCON_CUP_ID,
     # ":Portugal: PRIMEIRA LIGA": PRIMEIRA_LIGA_ID,
@@ -963,6 +975,7 @@ AALESUND_TEAM_ID = 757
 BODO_GLIMT_TEAM_ID = 327
 HEARTS_TEAM_ID = 254
 PHILADELPHIA_UNION_TEAM_ID = 1599
+MACCLESFIELD_TEAM_ID = 1380
 
 # Footy team IDs (international)
 USA_INT_TEAM_ID = 2384
@@ -1013,6 +1026,11 @@ FOOTY_LEAGUE_TEAM_FILTERS = {
     LIGA_LEAGUE_ID: [REAL_MADRID_TEAM_ID, ATLETICO_MADRID_TEAM_ID, BARCELONA_TEAM_ID],
     MLS_LEAGUE_ID: [PHILADELPHIA_UNION_TEAM_ID],
     ENGLISH_CHAMPIONSHIP_LEAGUE_ID: [WREXHAM_TEAM_ID],
+    ENGLISH_NATIONAL_LEAGUE_NORTH_ID: [MACCLESFIELD_TEAM_ID],
+    FA_TROPHY_ID: [MACCLESFIELD_TEAM_ID],
+    # A cup in `FOOTY_LEAGUE_MEMBER_FILTERS` also keeps the ties of the clubs listed here, ie: non-league
+    # Macclesfield's FA Cup run alongside every EPL club's.
+    FA_CUP_ID: [MACCLESFIELD_TEAM_ID],
 }
 
 # Rounds of a team-filtered league worth surfacing no matter who is playing, matched against a fixture's
@@ -1024,7 +1042,8 @@ FOOTY_LEAGUE_UNFILTERED_ROUNDS = {
 
 # Cups whose ties are only worth surfacing when a club currently in another league is involved, ie: FA Cup
 # ties featuring an EPL club. Each league's clubs are fetched from the API for its current season (see
-# `footy/util.py:fetch_league_team_ids`), so promotion & relegation need no config changes.
+# `footy/util.py:fetch_league_team_ids`), so promotion & relegation need no config changes. A cup also listed in
+# `FOOTY_LEAGUE_TEAM_FILTERS` keeps those clubs' ties too.
 FOOTY_LEAGUE_MEMBER_FILTERS = {
     FA_CUP_ID: EPL_LEAGUE_ID,
     CARABOU_CUP_ID: EPL_LEAGUE_ID,
