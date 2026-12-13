@@ -9,6 +9,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
+import pytz
+
 from broiestbot.commands.footy.today import today_upcoming_fixtures
 from broiestbot.commands.footy.upcoming import footy_upcoming_fixtures_per_league
 from config import EPL_LEAGUE_ID
@@ -57,7 +59,7 @@ FIXTURES = [
 def test_upcoming_fixtures_resolves_timezone_once():
     """One league's worth of fixtures costs a single timezone lookup, not one per fixture."""
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value=TZ),
     ) as lookup:
         with patch(
@@ -77,7 +79,7 @@ def test_today_fixtures_resolves_timezone_once_across_leagues():
     """`!todayfixtures` resolves the timezone once for the whole command, not once per league."""
     response = FakeResponse(json_data={"response": FIXTURES})
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value=TZ),
     ) as lookup:
         with patch_http_session("broiestbot.commands.footy.today", response):
@@ -93,7 +95,7 @@ def test_timezone_is_still_resolved_when_not_passed():
 
     start = datetime.fromisoformat(FIXTURE_DATE)
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value="Europe/London"),
     ) as lookup:
         display_date, tz = asyncio.run(get_preferred_time_format(start, ROOM, USER))
@@ -109,10 +111,35 @@ def test_passed_timezone_is_the_one_used():
 
     start = datetime.fromisoformat(FIXTURE_DATE)
     with patch(
-        "broiestbot.commands.footy.util.lookup_user_preferred_timezone",
+        "broiestbot.data.timezones.lookup_user_preferred_timezone",
         new=AsyncMock(return_value="Europe/London"),
     ) as lookup:
         _, tz = asyncio.run(get_preferred_time_format(start, ROOM, USER, "Asia/Tokyo"))
 
     assert lookup.await_count == 0
     assert str(tz) == "Asia/Tokyo"
+
+
+def test_pinned_timezones_render_in_12_hour_us_format():
+    """Both new zones are `America/*`, so they share Eastern's `Dec 14, 7:30pm` style rather than 24h."""
+    from broiestbot.commands.footy.util import get_preferred_time_format
+
+    start = datetime(2026, 12, 15, 2, 30, tzinfo=timezone.utc)
+    for tz_name, expected_hour in (("America/Denver", "7:30pm"), ("America/Los_Angeles", "6:30pm")):
+        local = start.astimezone(pytz.timezone(tz_name))
+        display_date, tz = asyncio.run(get_preferred_time_format(local, ROOM, "pinned", tz_name))
+        assert str(tz) == tz_name
+        assert display_date.endswith(expected_hour)
+
+
+def test_uk_timezone_renders_in_24_hour_local_time():
+    """The Obi room's `Europe/London` keeps the 24h format and follows BST, an hour ahead of UTC in summer."""
+    from broiestbot.commands.footy.util import get_preferred_time_format
+
+    local = datetime(2027, 7, 1, 18, 45, tzinfo=timezone.utc).astimezone(pytz.timezone("Europe/London"))
+    # Anons only resolve to London in the Obi room, which takes its own 24h branch.
+    with patch("broiestbot.commands.footy.util.CHATANGO_OBI_ROOM", "__obi_room__"):
+        for username in (USER, "anon1234"):
+            display_date, tz = asyncio.run(get_preferred_time_format(local, "__obi_room__", username, "Europe/London"))
+            assert str(tz) == "Europe/London"
+            assert display_date == "Jul 01, 19:45"

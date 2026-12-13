@@ -9,8 +9,8 @@ from aiohttp import ClientError
 from http_client import get_http_session
 from logger import LOGGER
 from pytz import BaseTzInfo
-from sqlalchemy import select
 
+from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     AFCON_CUP_ID,
     AFCON_QUALIFIERS_ID,
@@ -38,6 +38,7 @@ from config import (
     METRIC_SYSTEM_USERS,
     MLS_LEAGUE_ID,
     OBOS_LIGAEN_ID,
+    TIMEZONE_UK,
     U20_ELITE_LEAGUE_ID,
     U20_WORLD_CUP_ID,
     UEFA_SUPER_CUP_ID,
@@ -51,49 +52,11 @@ from config import (
     WOMENS_WORLD_CUP_ID,
     WORLD_CUP_ID,
 )
-from database import async_session
-from database.models import ChatangoUser
 
 # Clubs competing in a league, keyed by league ID -> `(expires_at, season, team IDs)`. Only a successful
 # (non-empty) fetch is cached, and a failed refresh keeps serving the last roster fetched, since a
 # roster a day (or a season) out of date beats filtering every fixture of a cup away.
 _LEAGUE_TEAMS_CACHE: Dict[int, Tuple[float, int, List[int]]] = {}
-
-
-async def lookup_user_preferred_timezone(username: str) -> Optional[str]:
-    """
-    Lookup user to determine preferred timezone.
-
-    :param str username: Chatango username.
-
-    :returns: Optional[str]
-    """
-    async with async_session() as db:
-        result = await db.execute(
-            select(ChatangoUser).where(ChatangoUser.username == username).where(ChatangoUser.ip.isnot(None))
-        )
-        user = result.scalars().first()
-    if user and user.time_zone_name is not None:
-        return user.time_zone_name
-    return None
-
-
-async def get_preferred_timezone(room: str, username: str) -> str:
-    """
-    Display fixture dates depending on preferred timezone of requesting user.
-
-    :param str room: Chatango room which triggered the command.
-    :param str username: Chatango user who triggered the command.
-
-    :returns: str
-    """
-    if room == CHATANGO_OBI_ROOM or username in METRIC_SYSTEM_USERS:
-        return "UTC"
-    if "anon" not in username:
-        tz_string = await lookup_user_preferred_timezone(username)
-        if tz_string:
-            return tz_string
-    return "America/New_York"
 
 
 async def get_preferred_time_format(
@@ -122,7 +85,7 @@ async def get_preferred_time_format(
     if "anon" not in username and timezone_name:
         return start_time.strftime("%b %d, %H:%M"), pytz.timezone(timezone_name)
     if room == CHATANGO_OBI_ROOM or username in METRIC_SYSTEM_USERS:
-        return start_time.strftime("%b %d, %H:%M"), pytz.timezone("Europe/London")
+        return start_time.strftime("%b %d, %H:%M"), pytz.timezone(TIMEZONE_UK)
     return (
         start_time.strftime("%b %d, %l:%M%p").replace("AM", "am").replace("PM", "pm"),
         pytz.timezone(timezone_name),
@@ -138,7 +101,7 @@ def get_current_day(room: str) -> datetime:
     :returns: datetime
     """
     if room == CHATANGO_OBI_ROOM:
-        return datetime.now(tz=pytz.timezone("Europe/London"))
+        return datetime.now(tz=pytz.timezone(TIMEZONE_UK))
     return datetime.now(pytz.timezone("America/New_York"))
 
 
@@ -205,15 +168,18 @@ async def league_filter_team_ids(league_id: int) -> Optional[List[int]]:
     """
     Resolve the clubs a league's fixtures must feature to be surfaced.
 
+    A cup filtered to another league's members can also list fixed clubs in `FOOTY_LEAGUE_TEAM_FILTERS`
+    (ie: non-league Macclesfield in the FA Cup); its ties are kept for either.
+
     :param int league_id: ID of footy league/cup.
 
     :returns: Optional[List[int]] — `None` when the league is unfiltered; empty when its clubs couldn't be fetched.
     """
-    member_league_id = FOOTY_LEAGUE_MEMBER_FILTERS.get(league_id)
-    if member_league_id is not None:
-        return await fetch_league_team_ids(member_league_id)
     team_ids = FOOTY_LEAGUE_TEAM_FILTERS.get(league_id)
-    return list(team_ids) if team_ids is not None else None
+    member_league_id = FOOTY_LEAGUE_MEMBER_FILTERS.get(league_id)
+    if member_league_id is None:
+        return list(team_ids) if team_ids is not None else None
+    return await fetch_league_team_ids(member_league_id) + list(team_ids or [])
 
 
 def fixture_features_team(fixture: dict, team_ids: Collection[int]) -> bool:

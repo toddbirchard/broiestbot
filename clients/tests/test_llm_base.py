@@ -1,6 +1,6 @@
 """Tests for the provider-agnostic half of the LLM client, shared by both providers."""
 
-from datetime import date
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,7 +12,7 @@ from clients.llm import (
     LLMClient,
     OpenAIClient,
 )
-from config import CHATANGO_BOT_USERNAME, LLM_MODE_TTL
+from config import CHATANGO_BOT_USERNAME, LLM_MODE_TTL, TIMEZONE_US_EASTERN
 
 # Provider selection — one flag, two clients
 # -------------------------------------------------
@@ -207,10 +207,28 @@ def test_active_mode_persona_still_gets_link_rules(client_class):
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
 def test_search_rules_are_dated_today(client_class):
     """Without today's date the model can't judge whether an answer could be stale."""
-    today = date.today()
+    today = datetime.now(TIMEZONE_US_EASTERN).date()
     rules = client_class().search_prompt()
     assert f"{today:%B} {today.day}, {today.year}" in rules
     assert "{today}" not in rules
+
+
+class _LateEveningInNewYork(datetime):
+    """A clock pinned to 10:30pm Eastern on Dec 13, which is already 03:30 on Dec 14 in UTC."""
+
+    @classmethod
+    def now(cls, tz=None):
+        instant = datetime(2026, 12, 14, 3, 30, tzinfo=timezone.utc)
+        return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize("client_class", LLM_CLIENTS.values())
+def test_search_rules_are_dated_in_us_eastern_not_utc(client_class):
+    """Late on an Eastern evening, UTC has already rolled over; the prompt must keep New York's date."""
+    with patch("clients.llm.base.datetime", _LateEveningInNewYork):
+        rules = client_class().search_prompt()
+    assert "Sunday, December 13, 2026" in rules
+    assert "December 14" not in rules
 
 
 @pytest.mark.parametrize("client_class", LLM_CLIENTS.values())

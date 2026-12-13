@@ -1,7 +1,7 @@
 """Miscellaneous utility commands."""
 
 from calendar import day_name
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from math import floor
 from typing import Optional
 
@@ -9,7 +9,9 @@ import pytz
 from emoji import emojize
 from http_client import get_http_session
 from logger import LOGGER
+from pytz import BaseTzInfo
 
+from broiestbot.data.timezones import get_preferred_timezone
 from clients import sms
 from config import (
     CHATANGO_SPECIAL_USERS,
@@ -20,33 +22,58 @@ from config import (
     TWILIO_SENDER_PHONE,
 )
 
+#: The two daily 4:20s, as wall-clock times in whichever timezone the requester lives in.
+BLAZE_TIMES = (time(4, 20), time(16, 20))
 
-def blaze_time_remaining() -> str:
+#: How long "it's exactly 4:20" stays true once it arrives.
+BLAZE_WINDOW = timedelta(seconds=59)
+
+
+def _next_blaze_time(now: datetime, tz: BaseTzInfo) -> datetime:
     """
-    Calculate remaining time until everybody's favorite time (EST).
+    Find the next 4:20 at or after `now` in `tz`, or the one already underway.
+
+    Each candidate is localized from its own date rather than built by `replace()` on `now`, which
+    would carry `now`'s UTC offset across a daylight-saving switch and land an hour wide.
+
+    :param datetime now: Current time, aware and in `tz`.
+    :param BaseTzInfo tz: Requester's timezone.
+
+    :returns: datetime
+    """
+    for day_offset in (0, 1):
+        day = (now + timedelta(days=day_offset)).date()
+        for wall_time in BLAZE_TIMES:
+            candidate = tz.localize(datetime.combine(day, wall_time))
+            if now < candidate + BLAZE_WINDOW:
+                return candidate
+    raise RuntimeError("No 4:20 within the next two days")  # unreachable: tomorrow's 4:20am always qualifies
+
+
+async def blaze_time_remaining(room: str, username: str) -> str:
+    """
+    Calculate remaining time until everybody's favorite time, in the requester's own timezone.
+
+    The timezone is resolved by `get_preferred_timezone`, the same rules fixture start times follow.
+
+    :param str room: Chatango room in which command was triggered.
+    :param str username: Chatango user who triggered the command.
 
     :returns: str
     """
-    now = datetime.now(tz=TIMEZONE_US_EASTERN)
-    am_time = now.replace(hour=4, minute=20, second=0)
-    pm_time = now.replace(hour=16, minute=20, second=0)
-    if am_time <= now < am_time + timedelta(seconds=59) or pm_time <= now < pm_time + timedelta(seconds=59):
+    tz = pytz.timezone(await get_preferred_timezone(room, username))
+    now = datetime.now(tz).replace(microsecond=0)
+    blaze_time = _next_blaze_time(now, tz)
+    if blaze_time <= now:
         return emojize(
             ":herb: :fire: HOLY FUCK IT'S EXACTLY 420!!! BLAZE IT BITCHHHHHHHCAWWHHHHHH :cigarette: :kissing_face_with_closed_eyes: :dashing_away:",
             language="en",
         )
-    elif am_time > now:
-        remaining = f"{am_time - now}"
-    elif am_time < now < pm_time:
-        remaining = f"{pm_time - now}"
-    else:
-        tomorrow_am_time = now.replace(hour=4, minute=20, second=0) + timedelta(days=1)
-        remaining = f"{tomorrow_am_time - now}"
-    hours, minutes, seconds = remaining.split(":")
+    minutes, seconds = divmod(int((blaze_time - now).total_seconds()), 60)
+    hours, minutes = divmod(minutes, 60)
     return emojize(
-        f":herb: :fire: \
-            {hours} hours, {minutes} minutes, & {seconds} seconds until 4:20 \
-            :smoking: :kissing_face_with_closed_eyes: :dashing_away:",
+        f":herb: :fire: {hours} hours, {minutes:02} minutes, & {seconds:02} seconds until 4:20 {blaze_time:%Z} "
+        ":smoking: :kissing_face_with_closed_eyes: :dashing_away:",
         language="en",
     )
 

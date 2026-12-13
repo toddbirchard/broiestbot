@@ -8,6 +8,7 @@ from emoji import emojize
 from http_client import get_http_session
 from logger import LOGGER
 
+from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     FOOTY_FIXTURES_ENDPOINT,
     FOOTY_HTTP_HEADERS,
@@ -19,7 +20,6 @@ from .util import (
     check_fixture_start_date,
     filter_league_fixtures,
     get_preferred_time_format,
-    get_preferred_timezone,
     get_season_year,
     league_is_team_filtered,
 )

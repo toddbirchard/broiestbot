@@ -273,8 +273,8 @@ class Bot(chatango.Client):
             return await streaming_service_show(args)
         elif cmd_type == "urban" and args:
             return await get_urban_definition(args)
-        elif cmd_type == "420" and args is None:
-            return blaze_time_remaining()
+        elif cmd_type == "420" and args is None and room_name and user_name:
+            return await blaze_time_remaining(room_name, user_name)
         elif cmd_type == "nontent" and user_name:
             return nontent_time_remaining(user_name)
         elif cmd_type == "sms" and args and user_name and content:
