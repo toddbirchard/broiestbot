@@ -1265,6 +1265,107 @@ OMDB_API_KEY = getenv("OMDB_API_KEY", "")
 # -------------------------------------------------
 SLEEPER_LEAGUE_ID = getenv("SLEEPER_LEAGUE_ID")
 
+# Combat sports (`!mma`, `!boxing`, `!fight`)
+# -------------------------------------------------
+# MMA comes from API-Sports' MMA feed, which isn't on RapidAPI: it takes its own key. Without one,
+# `!mma` and `!fight` fall back to the LLM's web search, as `!boxing` always does (there is no
+# usable free boxing API). See `commands/combat/`.
+API_SPORTS_KEY = getenv("API_SPORTS_KEY", "")
+MMA_BASE_URL = getenv("MMA_BASE_URL", "https://v1.mma.api-sports.io")
+MMA_FIGHTS_ENDPOINT = f"{MMA_BASE_URL}/fights"
+MMA_FIGHT_RESULTS_ENDPOINT = f"{MMA_BASE_URL}/fights/results"
+MMA_FIGHTERS_ENDPOINT = f"{MMA_BASE_URL}/fighters"
+MMA_HTTP_HEADERS = {"x-apisports-key": API_SPORTS_KEY}
+# A season's fights cost one request (the free plan allows 100 a day), so they're cached this long.
+MMA_CACHE_TTL = 60 * 60
+# How far ahead `!mma` looks for the next card, and how long a finished card's results lead the reply.
+MMA_UPCOMING_WINDOW_DAYS = 14
+MMA_RECENT_RESULTS_HOURS = 48
+MMA_MAX_BOUTS = 6
+# `!boxing` is an LLM call with web search: cached per timezone so a room asking twice pays once.
+BOXING_CACHE_TTL = 30 * 60
+
+# Footy prediction game (`!predict`, `!leaderboard`, `!mypredictions`)
+# -------------------------------------------------
+# Upcoming fixtures a prediction can be matched against are cached, so a burst of `!predict`s costs
+# one request per league in `FOOTY_LEAGUES` rather than one each.
+PREDICTION_FIXTURE_CACHE_TTL = 30 * 60
+# Predictions are settled lazily, when somebody asks for results, once a fixture is this long past
+# kickoff. There is no background poller; see `commands/footy/predictions.py`.
+PREDICTION_SETTLE_AFTER = timedelta(hours=2, minutes=30)
+PREDICTION_EXACT_POINTS = 3
+PREDICTION_RESULT_POINTS = 1
+PREDICTION_LEADERBOARD_SIZE = 10
+# API-Football's `fixtures?ids=` accepts at most this many ids per request.
+PREDICTION_SETTLE_BATCH_SIZE = 20
+# Chat nicknames, mapped to a name `!predict` can match against API-Football's team names. Keys are
+# lowercase; anything not listed is matched on the team's own name, word by word.
+FOOTY_TEAM_ALIASES = {
+    "pool": "liverpool",
+    "lfc": "liverpool",
+    "citeh": "manchester city",
+    "city": "manchester city",
+    "mcfc": "manchester city",
+    "utd": "manchester united",
+    "united": "manchester united",
+    "man utd": "manchester united",
+    "man u": "manchester united",
+    "manu": "manchester united",
+    "mufc": "manchester united",
+    "spurs": "tottenham",
+    "arse": "arsenal",
+    "gooners": "arsenal",
+    "gunners": "arsenal",
+    "toffees": "everton",
+    "forest": "nottingham forest",
+    "villa": "aston villa",
+    "palace": "crystal palace",
+    "boro": "middlesbrough",
+    "barca": "barcelona",
+    "real": "real madrid",
+    "atleti": "atletico madrid",
+    "bayern": "bayern munich",
+    "dortmund": "borussia dortmund",
+    "bvb": "borussia dortmund",
+    "psg": "paris saint germain",
+    "macc": "macclesfield",
+    "union": "philadelphia union",
+}
+
+# Chat recap & stats (`!tldr`, `!wrapped`)
+# -------------------------------------------------
+# `!tldr` catches a caller up on what was said since their own last message, when that was recent;
+# otherwise it recaps the room's last `TLDR_DEFAULT_MESSAGES`. See `commands/chatstats.py`.
+TLDR_MAX_MESSAGES = 400
+TLDR_DEFAULT_MESSAGES = 150
+# A "since you last spoke" window shorter than this isn't worth summarising, so the default is used.
+TLDR_MIN_MESSAGES = 20
+TLDR_MAX_LOOKBACK_HOURS = 12
+# Characters of transcript handed to the LLM, trimmed from the oldest end.
+TLDR_MAX_CHARS = 12000
+# Per-room, so `!tldr` spam can't run up the LLM bill.
+TLDR_COOLDOWN_SECONDS = 120
+
+# `!wrapped` reads every message of the window for word counts; a room-wide card caps how many.
+WRAPPED_MAX_SCANNED_MESSAGES = 20000
+WRAPPED_TOP_WORDS = 5
+WRAPPED_TOP_CHATTERS = 5
+# Function words which would otherwise top every card. Room slang (kek, wew, obi...) is deliberately
+# absent: that's the point of a wrapped.
+WRAPPED_STOPWORDS = frozenset("""
+    about above after again against all also and any are aren't because been before being below between
+    both but can can't cant could couldn't did didn't does doesn't doing don't dont down during each even
+    few for from further get got had hadn't has hasn't have haven't having her here hers herself him
+    himself his how i'd i'll i'm i've im into isn't it's its itself just let's like lol many more most
+    much mustn't myself nor not now off once only other ought our ours ourselves out over own really
+    same she she'd she'll she's should shouldn't some still such than that that's thats the their theirs
+    them themselves then there there's these they they'd they'll they're they've this those though
+    through too under until very was wasn't way we'd we'll we're we've well were weren't what what's when
+    when's where where's which while who who's whom why why's will with won't would wouldn't yeah yes you
+    you'd you'll you're you've your yours yourself yourselves one think know going want gonna http https
+    www com
+    """.split())
+
 # LLMs
 # ------------------------------------------------
 # Provider answers prompts: `claude` builds the Anthropic client, `chatgpt` the OpenAI one.

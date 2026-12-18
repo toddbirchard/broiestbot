@@ -15,7 +15,9 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     bach_gang_counter,
     basic_message,
     blaze_time_remaining,
+    boxing_card,
     change_or_stay_vote,
+    chat_wrapped,
     close_change_poll,
     covid_cases_usa,
     create_wiki_preview,
@@ -28,6 +30,7 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     fetch_random_image_from_gcs_bucket,
     fetch_redgifs_gif,
     fetch_sleeper_matchups,
+    fighter_lookup,
     find_movie,
     footy_all_upcoming_fixtures,
     footy_live_fixtures,
@@ -63,15 +66,20 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     league_table_standings,
     live_nba_games,
     mls_standings,
+    mma_card,
+    my_predictions,
     nba_standings,
     next_tv_episode,
     nontent_time_remaining,
+    predict_fixture,
+    prediction_leaderboard,
     random_image,
     search_youtube_video,
     send_text_message,
     spam_random_images_from_gcs_bucket,
     streaming_service_show,
     time_until_wayne,
+    tldr_recap,
     today_sumo_matches,
     today_upcoming_fixtures,
     tovala_counter,
@@ -410,6 +418,22 @@ class Bot(chatango.Client):
             return await fetch_redgifs_gif(args, user_name, True)
         elif cmd_type == "psn":
             return await asyncio.to_thread(get_psn_online_friends)
+        elif cmd_type == "tldr" and room_name and user_name:
+            return await tldr_recap(room_name, user_name)
+        elif cmd_type == "wrapped" and room_name and user_name:
+            return await chat_wrapped(room_name, user_name, args)
+        elif cmd_type == "predict" and room_name and user_name:
+            return await predict_fixture(room_name, user_name, args)
+        elif cmd_type == "predictleaderboard" and room_name and user_name:
+            return await prediction_leaderboard(room_name, user_name, args)
+        elif cmd_type == "mypredictions" and room_name and user_name:
+            return await my_predictions(room_name, user_name)
+        elif cmd_type == "mma" and room_name and user_name:
+            return await mma_card(room_name, user_name)
+        elif cmd_type == "boxing" and room_name and user_name:
+            return await boxing_card(room_name, user_name)
+        elif cmd_type == "fight" and room_name and user_name:
+            return await fighter_lookup(room_name, user_name, args)
         # elif cmd_type == "philliesgames":
         #    return today_phillies_games(
         # elif cmd_type == "youtube" and args:
