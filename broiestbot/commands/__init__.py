@@ -3,6 +3,8 @@
 from typing import Optional
 
 from .afterdark import close_redgifs_client, fetch_redgifs_gif, get_redgifs_gif
+from .chatstats import chat_wrapped, tldr_recap
+from .combat import boxing_card, fighter_lookup, mma_card
 from .definitions import (
     create_wiki_preview,
     get_english_definition,
@@ -29,6 +31,9 @@ from .footy import (
     get_today_footy_odds_for_league,
     league_table_standings,
     mls_standings,
+    my_predictions,
+    predict_fixture,
+    prediction_leaderboard,
     today_upcoming_fixtures,
 )
 from .images import (
@@ -41,7 +46,7 @@ from .images import (
     spam_random_images_from_gcs_bucket,
     subreddit_image,
 )
-from .llm import generate_llm_response
+from .llm import ask_llm, generate_llm_response
 from .lyrics import get_song_lyrics
 from .markets import get_crypto_chart, get_crypto_price, get_stock, get_top_crypto
 from .misc import (

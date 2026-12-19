@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -172,3 +173,38 @@ class League(Base):
 
     def __repr__(self):
         return f"id={self.id}, name={self.name}, country={self.country}, is_active={self.is_active}"
+
+
+class Prediction(Base):
+    """A chatter's predicted score for a footy fixture, settled once the fixture finishes."""
+
+    __tablename__ = "prediction"
+    __table_args__ = (UniqueConstraint("room", "username", "fixture_id", name="uq_prediction_room_user_fixture"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    room: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    fixture_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    league_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    home_team: Mapped[str] = mapped_column(String(255), nullable=False)
+    away_team: Mapped[str] = mapped_column(String(255), nullable=False)
+    home_goals: Mapped[int] = mapped_column(Integer, nullable=False)
+    away_goals: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Kickoff in UTC, naive. Predictions lock at this moment.
+    kickoff: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    #: Points earned; NULL until the fixture is settled.
+    points: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    #: Set when the fixture was postponed, cancelled or abandoned; void predictions score nothing.
+    void: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    #: Final score the prediction was settled against.
+    final_home_goals: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    final_away_goals: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    settled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    def __repr__(self):
+        return (
+            f"id={self.id}, room={self.room}, username={self.username}, fixture_id={self.fixture_id}, "
+            f"prediction={self.home_goals}-{self.away_goals}, points={self.points}"
+        )

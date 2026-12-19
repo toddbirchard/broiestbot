@@ -1,6 +1,6 @@
 """LLM conversational interactions."""
 
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from logger import LOGGER
 
@@ -46,7 +46,8 @@ async def generate_llm_response(user_name: str, room_name: str, history, chat_me
     # Any other mention keeps the room's mode alive for another `LLM_MODE_TTL`, or finds it lapsed
     # and lets the room fall back to `base_prompt` without announcing it.
     llm_client.refresh_mode(room_name)
-    try:
+
+    async def respond() -> Optional[str]:
         messages = llm_client.format_chat_history(history, format_type="messages")
         if not messages:
             LOGGER.warning(f"No user turn left in {room_name}'s history to answer for @{user_name}")
@@ -57,6 +58,46 @@ async def generate_llm_response(user_name: str, room_name: str, history, chat_me
         return await llm_client.generate_response(
             messages, fetch_hosts=fetch_hosts, chat_message=chat_message, room_name=room_name
         )
+
+    return await _guarded_llm_call(user_name, respond)
+
+
+async def ask_llm(prompt: str, user_name: str, room_name: str) -> Optional[str]:
+    """
+    Send the LLM a single synthetic prompt, rather than the room's chat history.
+
+    Used by commands which want the model's help with a task they frame themselves (summarising
+    chat, looking up a fight card). No `chat_message` is passed, so the model is never handed a
+    link to fetch nor an image to look at; web search stays available, as it is on every request,
+    and the room's active persona still answers.
+
+    :param str prompt: The full instruction for the model, as one `user` turn.
+    :param str user_name: Username of the Chatango user who triggered the command.
+    :param str room_name: Room the command was sent from, whose persona answers.
+
+    :returns Optional[str]: HTML formatted response, or an in-persona error reply.
+    """
+    return await _guarded_llm_call(
+        user_name,
+        lambda: llm_client.generate_response([{"role": "user", "content": prompt}], room_name=room_name),
+    )
+
+
+async def _guarded_llm_call(user_name: str, request: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+    """
+    Run an LLM request, turning each kind of failure into the reply (or silence) it deserves.
+
+    The SDK error classes are read off the live client, since which provider answers is
+    `config.LLM_TYPE`'s business. `RATE_LIMIT_ERROR` and `BAD_REQUEST_ERROR` subclass
+    `API_ERROR`, so both must be caught ahead of it.
+
+    :param str user_name: Username of the Chatango user who triggered the request.
+    :param Callable request: Builds and awaits the request; anything it raises is handled here.
+
+    :returns Optional[str]: The model's HTML reply, an in-persona error reply, or None.
+    """
+    try:
+        return await request()
     except LLMRefusalError as e:
         LOGGER.warning(f"LLM declined to respond: {e}")
         return f"@{user_name} nah bro, i ain't touching that one."

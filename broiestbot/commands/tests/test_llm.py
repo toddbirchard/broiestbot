@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from broiestbot.commands.llm import generate_llm_response
+from broiestbot.commands.llm import ask_llm, generate_llm_response
 from config import LLM_MODE_EMOJIS, LLM_MODE_TRIGGERS
 
 #: A formatted history whose last turn is somebody else's, i.e. one there is something to answer.
@@ -148,3 +148,26 @@ def test_other_api_errors_still_reply(mock_client):
     _stub_errors(mock_client)
     response = _run(generate_llm_response("todd", "room-a", [], "@bro who won the derby"))
     assert response == "i am trash, sry m8"
+
+
+@patch("broiestbot.commands.llm.llm_client")
+def test_ask_llm_sends_one_user_turn_without_a_chat_message(mock_client):
+    """No `chat_message` means no link fetching and no vision: the prompt is the bot's own."""
+    mock_client.generate_response = AsyncMock(return_value="<html>recap</html>")
+    _stub_errors(mock_client)
+    response = _run(ask_llm("summarise this", "todd", "room-a"))
+    mock_client.generate_response.assert_called_once_with(
+        [{"role": "user", "content": "summarise this"}], room_name="room-a"
+    )
+    mock_client.refresh_mode.assert_not_called()
+    assert response == "<html>recap</html>"
+
+
+@patch("broiestbot.commands.llm.llm_client")
+def test_ask_llm_shares_the_error_replies(mock_client):
+    """A synthetic prompt fails the same way a chat prompt does."""
+    _stub_errors(mock_client)
+    mock_client.generate_response = AsyncMock(side_effect=mock_client.RATE_LIMIT_ERROR("slow down"))
+    assert "too cheap" in _run(ask_llm("summarise this", "todd", "room-a"))
+    mock_client.generate_response = AsyncMock(side_effect=FakeBadRequestError("bad"))
+    assert _run(ask_llm("summarise this", "todd", "room-a")) is None
