@@ -303,6 +303,61 @@ happens to fail; a comparison missing either side is simply omitted rather than 
 - **Never let the closer raise.** `complete_tasks` gathers every `add_task` task, so an exception
   escaping `_close_change_poll` would reach the bot's run loop. It logs and swallows everything.
 
+### Chat Recap & Wrapped
+
+`!tldr` and `!wrapped` (`commands/chatstats.py`) read the `chat` table, not `room.history`, which is
+short and empty after a restart. Both leave out `CHATANGO_BOTS` and `!command` lines.
+
+- **`!tldr` window.** It covers what came after the caller's own last message, if that was within
+  `TLDR_MAX_LOOKBACK_HOURS` and left at least `TLDR_MIN_MESSAGES` to summarise. Otherwise it covers
+  the room's last `TLDR_DEFAULT_MESSAGES`. Recency is measured against the newest message, not the
+  clock, so the DB server's timezone never matters. The transcript goes to the model through
+  `commands/llm.py:ask_llm`, a one-shot prompt with no `chat_message`, so the model gets no link
+  fetching and no vision. A per-room `TLDR_COOLDOWN_SECONDS` caps LLM spend, and a failed call
+  doesn't start it.
+- **`!wrapped`** covers the current calendar year in this room. The busiest hour is grouped in UTC
+  by SQL and shifted into `get_preferred_timezone` in Python, using today's offset. That's an hour
+  out across DST, an accepted blur that avoids needing MySQL's tz tables. Word counts scan at most
+  `WRAPPED_MAX_SCANNED_MESSAGES`.
+
+`ask_llm` shares `_guarded_llm_call` with `generate_llm_response`, so a synthetic prompt fails the
+same way (refusal, rate limit, silent 400, outage) as a chat prompt.
+
+### Prediction Game
+
+`!predict pool 2-1 palace`, `!leaderboard [all]` and `!mypredictions` live in
+`commands/footy/predictions.py`. Rows are stored in the `prediction` table, one per
+`(room, username, fixture)`; re-predicting before kickoff updates the row.
+
+- **Matching.** Candidate fixtures are every active `FOOTY_LEAGUES` league's upcoming window, passed
+  through `filter_league_fixtures` and cached for `PREDICTION_FIXTURE_CACHE_TTL`. Team names are
+  resolved through `FOOTY_TEAM_ALIASES`, then matched from the start of a word, so `pool` never
+  finds Blackpool. Each score stays beside the team typed next to it, in either home/away order.
+  Predictions lock at kickoff.
+- **Settlement is lazy.** There is no poller. `!leaderboard` and `!mypredictions` first settle every
+  prediction more than `PREDICTION_SETTLE_AFTER` past kickoff, fetching `fixtures?ids=` in batches of
+  20. A quiet day therefore costs no quota. Scores are settled on `score.fulltime` (90 minutes), not
+  `goals`, so extra time and penalties don't count. `PST`/`CANC`/`ABD`/`AWD`/`WO` void a prediction,
+  and anything still in progress waits for the next call.
+- The leaderboard defaults to fixtures kicking off this calendar month (UTC).
+
+### Combat Sports
+
+`!mma`, `!boxing` and `!fight <name>` (`commands/combat/`):
+
+- **MMA** comes from API-Sports' MMA feed (`MMA_BASE_URL`, `x-apisports-key` from `API_SPORTS_KEY`).
+  It is **not** on RapidAPI, so `RAPID_API_KEY` doesn't reach it. A season's fights are one request,
+  cached for `MMA_CACHE_TTL` because the free plan allows 100 a day. Fights are grouped into events
+  by `slug` plus time proximity (`_EVENT_SPAN`), not by date, because US cards cross midnight UTC.
+  API-Sports reports a bad key or spent quota as a **200 with `errors` set**, and `_get_json` treats
+  that as a failure. Field names are read with `.get` throughout. They weren't verified against a
+  live response when written, so check them once a key is configured.
+- **Boxing** has no usable free API. `!boxing` is an `ask_llm` prompt answered with web search,
+  cached per timezone for `BOXING_CACHE_TTL`. Only real replies are cached, never an error reply.
+- **Fallbacks.** With no `API_SPORTS_KEY`, or a failed feed, `!mma` uses the same LLM card prompt.
+  `!fight` tries the MMA feed first and sends any name it doesn't know (most boxers) to an LLM
+  lookup.
+
 ### Room Privileges
 
 Chatango grants moderator powers **per room**, so the bot must not assume it can moderate everywhere. `broiestbot/moderation/privileges.py` exposes `bot_privilege_level(room)` and `bot_is_moderator(room)`, both reading `Room.get_level()` and failing closed (`PrivilegeLevel.USER`) when the level can't be determined.
@@ -345,4 +400,4 @@ A `.env` file is required. Required keys:
 - `SQLALCHEMY_DATABASE_URI` (MySQL with SSL; cert at `creds/ca-certificate.crt`)
 - Room names — one `CHATANGO_*_ROOM` var per room referenced in `config.py`, including `CHATANGO_TEST_ROOM`
 
-Optional keys enable specific features (GCS images, Klipy/Giphy, Twitch, Twilio SMS, weather, crypto, PSN, Redgifs, `LLM_TYPE` + the matching provider key, etc.). See `config.py` for the authoritative list.
+Optional keys enable specific features (GCS images, Klipy/Giphy, Twitch, Twilio SMS, weather, crypto, PSN, Redgifs, `API_SPORTS_KEY` for MMA, `LLM_TYPE` + the matching provider key, etc.). See `config.py` for the authoritative list.
