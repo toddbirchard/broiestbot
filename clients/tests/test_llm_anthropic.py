@@ -27,6 +27,11 @@ def tool_of_type(request: dict, tool_type: str):
     return next((tool for tool in request.get("tools", []) if tool["type"] == tool_type), None)
 
 
+def system_text(request: dict) -> str:
+    """The request's system prompt as one string, joined from its text blocks."""
+    return "".join(block["text"] for block in request["system"])
+
+
 def response(*content, stop_reason: str = "end_turn") -> SimpleNamespace:
     """Build a fake API response with no fallback activity."""
     return SimpleNamespace(
@@ -70,7 +75,7 @@ def test_search_rides_on_every_request(client):
     assert requests[0]["tools"] == [
         {"type": client.WEB_SEARCH_TOOL_TYPE, "name": "web_search", "max_uses": client.WEB_SEARCH_MAX_USES}
     ]
-    assert requests[0]["system"] == client.base_prompt + client.search_prompt()
+    assert system_text(requests[0]) == client.base_prompt + client.search_prompt()
 
 
 def test_search_does_not_unlock_fetch(client):
@@ -87,7 +92,7 @@ def test_tool_is_pinned_to_the_given_hosts(client):
     assert tool["name"] == "web_fetch"
     assert tool["allowed_domains"] == ["example.com"]
     assert tool["max_uses"] == client.WEB_FETCH_MAX_USES
-    assert client.link_prompt in requests[0]["system"]
+    assert client.link_prompt in system_text(requests[0])
 
 
 def test_empty_hosts_are_treated_as_no_hosts(client):
@@ -98,6 +103,50 @@ def test_empty_hosts_are_treated_as_no_hosts(client):
 
 # Reply parsing
 # -------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Prompt caching
+# ---------------------------------------------------------------------------
+
+
+def test_shared_persona_is_cached_on_its_own(client):
+    """The persona & search rules carry the cache breakpoint; nothing per-request precedes it."""
+    _, requests = call(client, response(text_block("sup")))
+    assert requests[0]["system"] == [
+        {"type": "text", "text": client.base_prompt + client.search_prompt(), "cache_control": {"type": "ephemeral"}}
+    ]
+    assert requests[0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_link_and_vision_rules_ride_after_the_breakpoint(client):
+    """A link or an image must not change the cached prefix, so their rules go in later, uncached blocks."""
+    messages = [{"role": "user", "content": "<todd>: @bro what is https://i.imgur.com/cat.png"}]
+    _, requests = call(
+        client,
+        response(text_block("a cat")),
+        messages=messages,
+        fetch_hosts=["i.imgur.com"],
+        chat_message=messages[0]["content"],
+    )
+    persona, *rest = requests[0]["system"]
+    assert persona["text"] == client.base_prompt + client.search_prompt()
+    assert persona["cache_control"] == {"type": "ephemeral"}
+    assert [block["text"] for block in rest] == [client.link_prompt, client.vision_prompt]
+    assert all("cache_control" not in block for block in rest)
+
+
+def test_cached_prefix_is_identical_across_prompts(client):
+    """Two different prompts in the same room share the exact block the cache is keyed on."""
+    _, first = call(client, response(text_block("sup")), messages=[{"role": "user", "content": "a"}])
+    _, second = call(client, response(text_block("sup")), messages=[{"role": "user", "content": "b"}])
+    assert first[0]["system"][0] == second[0]["system"][0]
+
+
+def test_room_persona_is_what_gets_cached(client):
+    client.activate_mode("__pytest_room__", "dubs")
+    _, requests = call(client, response(text_block("KEKEKE")), room_name="__pytest_room__")
+    assert requests[0]["system"][0]["text"] == client.dubs_prompt + client.search_prompt()
 
 
 def test_reply_skips_preamble_before_a_tool_call(client):
@@ -221,7 +270,7 @@ def test_prompt_carrying_its_own_image_needs_no_intent(client):
     _, requests = call(client, response(text_block("that's a dog")), chat_message=f"@bro {IMAGE}")
     request = requests[0]
     assert [block["source"]["url"] for block in image_blocks(request)] == [IMAGE]
-    assert client.vision_prompt in request["system"]
+    assert client.vision_prompt in system_text(request)
 
 
 def test_images_are_hoisted_onto_the_last_user_turn(client):
@@ -262,7 +311,7 @@ def test_unreadable_image_falls_back_to_text(client):
     assert len(requests) == 2
     # The retry drops the images and the rule describing them, and restores the plain text.
     assert requests[1]["messages"][0]["content"] == f"<sean>: {IMAGE}"
-    assert client.vision_prompt not in requests[1]["system"]
+    assert client.vision_prompt not in system_text(requests[1])
 
 
 def test_bad_request_without_images_is_not_retried(client):
@@ -303,8 +352,8 @@ def test_images_and_web_fetch_coexist(client):
     request = requests[0]
     assert tool_of_type(request, client.WEB_FETCH_TOOL_TYPE) is not None
     assert tool_of_type(request, client.WEB_SEARCH_TOOL_TYPE) is not None
-    assert client.link_prompt in request["system"]
-    assert client.vision_prompt in request["system"]
+    assert client.link_prompt in system_text(request)
+    assert client.vision_prompt in system_text(request)
     assert [block["source"]["url"] for block in image_blocks(request)] == [IMAGE]
 
 
@@ -314,8 +363,8 @@ def test_dropping_a_bad_image_keeps_web_fetch(client):
     _, requests = make_mixed_call(client, error, response(text_block("ok")))
     retry = requests[1]
     assert retry["tools"] == requests[0]["tools"]
-    assert client.link_prompt in retry["system"]
-    assert client.vision_prompt not in retry["system"]
+    assert client.link_prompt in system_text(retry)
+    assert client.vision_prompt not in system_text(retry)
     assert image_blocks(retry) == []
 
 

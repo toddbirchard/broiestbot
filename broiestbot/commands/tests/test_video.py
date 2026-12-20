@@ -1,5 +1,6 @@
 """Tests for YouTube video link previews & searches."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import List, Optional
@@ -462,3 +463,50 @@ def test_a_successful_scrape_clears_past_failures(monkeypatch):
         assert search_youtube_video("never gonna give you up") != YOUTUBE_FAILURE_RESPONSE
 
     assert video._youtube_search_is_paused() is False
+
+
+# ---------------------------------------------------------------------------
+# Twitch: every live broadcaster is listed, not just the first
+# ---------------------------------------------------------------------------
+
+TWITCH_TEST_BROADCASTERS = {"alpha": "1", "bravo": "2", "charlie": "3", "delta": "4"}
+
+
+def run_twitch_streams(monkeypatch, live_ids, token="token"):
+    """Run `get_all_live_twitch_streams` with the given broadcaster IDs live; return the reply & IDs checked."""
+    checked = []
+
+    async def fake_token():
+        return token
+
+    async def fake_stream(broadcaster_id, _token):
+        checked.append(broadcaster_id)
+        return f"<stream {broadcaster_id}>" if broadcaster_id in live_ids else None
+
+    monkeypatch.setattr(video, "TWITCH_BROADCASTERS", TWITCH_TEST_BROADCASTERS)
+    monkeypatch.setattr(video, "get_twitch_auth_token", fake_token)
+    monkeypatch.setattr(video, "get_live_twitch_stream", fake_stream)
+    return asyncio.run(video.get_all_live_twitch_streams()), checked
+
+
+def test_twitch_lists_every_live_streamer(monkeypatch):
+    reply, checked = run_twitch_streams(monkeypatch, live_ids={"1", "3", "4"})
+    assert reply == "\n\n\n\n<stream 1>\n-----------------------\n<stream 3>\n-----------------------\n<stream 4>"
+    assert checked == ["1", "2", "3", "4"]
+
+
+def test_twitch_single_streamer_keeps_its_format(monkeypatch):
+    reply, _ = run_twitch_streams(monkeypatch, live_ids={"2"})
+    assert reply == "\n\n\n\n<stream 2>"
+
+
+def test_twitch_with_nobody_live(monkeypatch):
+    reply, checked = run_twitch_streams(monkeypatch, live_ids=set())
+    assert reply == "🚫🎮🙁 no memers streaming twitch rn 🙁🎮🚫"
+    assert checked == ["1", "2", "3", "4"]
+
+
+def test_twitch_without_a_token(monkeypatch):
+    reply, checked = run_twitch_streams(monkeypatch, live_ids={"1"}, token=None)
+    assert reply == "🙁 twitch is down or something idk 🙁"
+    assert checked == []

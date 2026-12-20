@@ -1,5 +1,6 @@
 """Fetch lineups before kickoff or during the match."""
 
+import asyncio
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple, cast
 
@@ -23,6 +24,8 @@ from config import (
 from .util import (
     check_fixture_start_date,
     filter_league_fixtures,
+    footy_request_limiter,
+    gather_limited,
     get_current_day,
     get_preferred_time_format,
     get_season_year,
@@ -45,25 +48,39 @@ async def footy_team_lineups(room: str, username: str) -> Optional[List[str]]:
     :returns: Optional[List[str]]
     """
     try:
-        leagues: List[Tuple[str, List[str]]] = []
         tz_name = await get_preferred_timezone(room, username)
-        for league_name, league_id in FOOTY_XI_LEAGUES.items():
-            if len(leagues) >= FOOTY_XI_MAX_LEAGUES:
-                break
-            league_fixtures = await get_today_live_or_upcoming_fixtures(league_id, room, tz_name)
-            league_fixtures_with_lineups = filter_fixtures_with_lineups(league_fixtures)
-            if not league_fixtures_with_lineups:
-                continue
-            fixture_blocks = []
-            for fixture_xi in league_fixtures_with_lineups:
-                fixture_summary = await build_fixture_summary(fixture_xi, room, username, tz_name)
-                fixture_lineups = await fetch_lineups_per_fixture(fixture_xi["fixture"]["id"])
-                fixture_xis = get_fixture_xis(fixture_lineups) if fixture_lineups else None
-                if fixture_xis:
-                    fixture_blocks.append(f"{fixture_summary}{fixture_xis}\n")
-                else:
-                    fixture_blocks.append(f"{fixture_summary}<i>(Lineups not yet available)</i>\n\n")
-            leagues.append((emojize(f"<b>{league_name}</b>\n", language="en"), fixture_blocks))
+        limiter = footy_request_limiter()
+        # Every league's fixtures in one concurrent wave; the first `FOOTY_XI_MAX_LEAGUES` (in config
+        # order) with a fixture worth showing are kept, then all of their lineups fetched in a second.
+        league_fixtures = await gather_limited(
+            limiter,
+            (get_today_live_or_upcoming_fixtures(league_id, room, tz_name) for league_id in FOOTY_XI_LEAGUES.values()),
+        )
+        shown_leagues: List[Tuple[str, List[dict]]] = []
+        for league_name, fixtures in zip(FOOTY_XI_LEAGUES, league_fixtures):
+            fixtures_with_lineups = filter_fixtures_with_lineups(fixtures)
+            if fixtures_with_lineups:
+                shown_leagues.append((league_name, fixtures_with_lineups))
+        shown_leagues = shown_leagues[:FOOTY_XI_MAX_LEAGUES]
+        shown_fixtures = [fixture for _, fixtures in shown_leagues for fixture in fixtures]
+        fixture_lineups = await gather_limited(
+            limiter, (fetch_lineups_per_fixture(fixture["fixture"]["id"]) for fixture in shown_fixtures)
+        )
+        # Summaries only format times (`tz_name` is already resolved), so they need no limiter.
+        fixture_summaries = await asyncio.gather(
+            *(build_fixture_summary(fixture, room, username, tz_name) for fixture in shown_fixtures)
+        )
+        fixture_blocks = {}
+        for fixture, summary, lineups in zip(shown_fixtures, fixture_summaries, fixture_lineups):
+            fixture_xis = get_fixture_xis(lineups) if lineups else None
+            if fixture_xis:
+                fixture_blocks[id(fixture)] = f"{summary}{fixture_xis}\n"
+            else:
+                fixture_blocks[id(fixture)] = f"{summary}<i>(Lineups not yet available)</i>\n\n"
+        leagues: List[Tuple[str, List[str]]] = [
+            (emojize(f"<b>{league_name}</b>\n", language="en"), [fixture_blocks[id(fixture)] for fixture in fixtures])
+            for league_name, fixtures in shown_leagues
+        ]
         return pack_lineup_messages(leagues)
     except Exception as e:
         LOGGER.error(f"Unexpected error when fetching footy XIs: {e}")

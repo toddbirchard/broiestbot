@@ -1,8 +1,15 @@
 """Tests for parse_events_per_live_fixture in broiestbot/commands/footy/live.py."""
 
+import asyncio
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
-from broiestbot.commands.footy.live import parse_events_per_live_fixture
+from broiestbot.commands.footy.live import (
+    fetch_live_fixtures,
+    parse_events_per_live_fixture,
+)
+from tests.aiohttp_mocks import FakeResponse, patch_http_session
 
 # ---------------------------------------------------------------------------
 # Happy-path: well-formed events
@@ -140,3 +147,17 @@ def test_mixed_events_with_nulls_does_not_raise(
     assert "Harry Kane" in result
     assert "Sergio Ramos" in result
     assert "Declan Rice" in result
+
+
+def test_fetch_live_fixtures_sends_no_timezone():
+    """Live replies show no kickoff times, so no timezone is sent (callers once passed the username as one)."""
+    with (
+        patch_http_session("broiestbot.commands.footy.live", FakeResponse(json_data={"response": [{"id": 1}]})) as get,
+        patch("broiestbot.commands.footy.live.filter_league_fixtures", AsyncMock(side_effect=lambda f, _l: f)),
+    ):
+        fixtures = asyncio.run(fetch_live_fixtures(39))
+        session = get.return_value
+
+    assert fixtures == [{"id": 1}]
+    ((_, _, kwargs),) = session.calls
+    assert kwargs["params"] == {"league": 39, "live": "all"}

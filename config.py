@@ -146,6 +146,15 @@ DATABASE_MAX_OVERFLOW = int(getenv("DATABASE_MAX_OVERFLOW", "20"))
 # server drops them.
 DATABASE_POOL_RECYCLE = int(getenv("DATABASE_POOL_RECYCLE", "1800"))
 
+# The `commands` & `phrases` tables are matched against every chat message, so they're served
+# from memory (`broiestbot/data/triggers.py`). A DB edit takes up to this many seconds to apply.
+TRIGGER_CACHE_TTL = int(getenv("TRIGGER_CACHE_TTL", "60"))
+# Seconds to wait before retrying a failed reload; the last good snapshot is served meanwhile.
+TRIGGER_CACHE_RETRY_DELAY = int(getenv("TRIGGER_CACHE_RETRY_DELAY", "10"))
+# Distinct (user, room, IP) keys remembered as already persisted, so `persist_user_data` skips
+# its existence query (and the paid geo-IP lookup) for anyone it has already seen this process.
+KNOWN_USERS_CACHE_SIZE = int(getenv("KNOWN_USERS_CACHE_SIZE", "50000"))
+
 # Redis
 # -------------------------------------------------
 REDIS_HOST = getenv("REDIS_HOST", "")
@@ -508,7 +517,7 @@ TWITCH_ACLEE_ID = getenv("TWITCH_ACLEE_ID", "")
 TWITCH_PANDA_USERNAME = getenv("TWITCH_PANDA_USERNAME", "")
 TWITCH_PANDA_ID = getenv("TWITCH_PANDA_ID", "")
 TWITCH_RANGER_USERNAME = getenv("TWITCH_RANGER_USERNAME", "")
-TWITCH_RANGER_ID = getenv("TWITCH_RANGER_USERNAME", "")
+TWITCH_RANGER_ID = getenv("TWITCH_RANGER_ID", "")
 TWITCH_TRAILBLAZING_USERNAME = getenv("TWITCH_TRAILBLAZING_USERNAME", "")
 TWITCH_TRAILBLAZING_ID = getenv("TWITCH_TRAILBLAZING_ID", "")
 TWITCH_CUMRAG_USERNAME = getenv("TWITCH_CUMRAG_USERNAME", "")
@@ -1052,6 +1061,12 @@ FOOTY_LEAGUE_MEMBER_FILTERS = {
 }
 # A league's clubs change once a season, so its roster is cached in-process for a day.
 FOOTY_LEAGUE_TEAMS_CACHE_TTL = 24 * 60 * 60
+
+# Most API-Football requests one footy command may have in flight at once. Commands fan out to
+# every league and then every fixture in it; running those concurrently turns a matchday's
+# dozens of sequential round trips into a few waves, while this cap keeps a single command from
+# bursting past the plan's per-minute rate limit.
+FOOTY_MAX_CONCURRENT_REQUESTS = int(getenv("FOOTY_MAX_CONCURRENT_REQUESTS", "6"))
 
 # Friendlies fill international breaks & preseasons with youth sides (`England U17`, `Arsenal U21`),
 # which are dropped from every footy command. Reserve sides (`Barcelona B`, `Rangers II`) are kept.

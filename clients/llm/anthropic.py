@@ -29,6 +29,9 @@ class AnthropicClient(BaseLLMClient):
     # re-sent to continue. Chat replies are latency-sensitive, so resumes are kept few.
     MAX_PAUSE_TURN_RESUMES = 2
 
+    # Prompt caching, at the default 5-minute TTL. See `_system_blocks` for what's cached and why.
+    CACHE_CONTROL: ClassVar[dict] = {"type": "ephemeral"}
+
     # Vision. Claude fetches the image itself from a `url` source, same as `web_fetch` above, so
     # `_attach_images` needs no local download step. `VISION_MAX_IMAGES` is inherited from
     # `BaseLLMClient`. Unlike OpenAI there is no `detail` knob to shrink the token cost of a given
@@ -60,7 +63,8 @@ class AnthropicClient(BaseLLMClient):
 
         Thinking is on by default on Claude Opus 5, and `max_tokens` caps thinking *plus*
         reply text, hence the headroom; brevity of the reply itself is enforced by the
-        persona prompt. Chat replies are latency-sensitive, so effort is kept low.
+        persona prompt. Effort is `medium`; chat replies are latency-sensitive, so dropping it
+        to `low` is the lever if they feel slow (fewer thinking tokens and tool calls).
 
         :param messages: The input messages to send to the LLM
         :param max_tokens: Maximum number of tokens to generate, including thinking
@@ -79,13 +83,17 @@ class AnthropicClient(BaseLLMClient):
         images = self._vision_images(messages, chat_message)
         request = {
             "max_tokens": max_tokens,
-            "system": self.system_prompt(fetch_hosts, room_name),
+            "system": self._system_blocks(fetch_hosts, room_name),
             "messages": messages,
             "model": self.model,
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": "medium"},
             "betas": [self.beta],
             "fallbacks": "default",
+            # Automatic caching: a second breakpoint on the last block. The chat history slides with
+            # every message, so it seldom hits across prompts, but it does let a `pause_turn` resume
+            # (which re-sends this whole request plus the paused turn) read the prompt from cache.
+            "cache_control": self.CACHE_CONTROL,
         }
         request["tools"] = [
             {
@@ -108,7 +116,7 @@ class AnthropicClient(BaseLLMClient):
             )
         if images:
             request["messages"] = self._attach_images(messages, images)
-            request["system"] += self.vision_prompt
+            request["system"].append({"type": "text", "text": self.vision_prompt})
         message = await self._create(request, images)
         for _ in range(self.MAX_PAUSE_TURN_RESUMES):
             if message.stop_reason != "pause_turn":
@@ -118,6 +126,7 @@ class AnthropicClient(BaseLLMClient):
             request["messages"] = [*request["messages"], {"role": "assistant", "content": message.content}]
             message = await self.client.beta.messages.create(**request)
         self._log_fallback(message)
+        self._log_cache_usage(message)
         if message.stop_reason == "refusal":
             category = message.stop_details.category if message.stop_details else None
             raise LLMRefusalError(f"Prompt declined (category: {category or 'unspecified'})")
@@ -155,8 +164,28 @@ class AnthropicClient(BaseLLMClient):
                     message["content"] = "\n".join(
                         block["text"] for block in message["content"] if block["type"] == "text"
                     )
-            request["system"] = request["system"].removesuffix(self.vision_prompt)
+            request["system"] = [block for block in request["system"] if block["text"] != self.vision_prompt]
             return await self.client.beta.messages.create(**request)
+
+    def _system_blocks(self, fetch_hosts: Optional[list], room_name: Optional[str]) -> List[dict]:
+        """
+        Split the system prompt into blocks, with a cache breakpoint after the part every request shares.
+
+        The persona & search rules (~1.2k tokens, over Opus 5's 512-token caching minimum) are
+        identical across a room's prompts until the date rolls over, so they're cached on their own;
+        the link rules ride in a block after the breakpoint, so a prompt carrying a link doesn't
+        disturb the cached prefix. A cached read bills at a tenth of the input price, a cache write
+        at 1.25x, and entries live 5 minutes — so this pays off when `@bro` prompts come in bursts.
+
+        :param Optional[list] fetch_hosts: Hosts this request may read; adds the link rules when set.
+        :param Optional[str] room_name: Room the prompt was sent from, picking its active persona.
+
+        :returns List[dict]: System prompt text blocks.
+        """
+        blocks = [{"type": "text", "text": self.persona_prompt(room_name), "cache_control": self.CACHE_CONTROL}]
+        if fetch_hosts:
+            blocks.append({"type": "text", "text": self.link_prompt})
+        return blocks
 
     def _attach_images(self, messages: list, images: List[str]) -> list:
         """
@@ -235,6 +264,25 @@ class AnthropicClient(BaseLLMClient):
             "a declined model",
         )
         LOGGER.warning(f"LLM request fell back from {declined_by} to {message.model}")
+
+    @staticmethod
+    def _log_cache_usage(message) -> None:
+        """
+        Record how much of the prompt was read from (or written to) the cache, to tell whether caching pays.
+
+        :param message: Response returned by the Anthropic API.
+
+        :returns: None
+        """
+        # Imported lazily: `logger` imports `clients`, so a module-level import would cycle.
+        from logger import LOGGER
+
+        usage = message.usage
+        LOGGER.debug(
+            f"LLM prompt cache: {getattr(usage, 'cache_read_input_tokens', 0) or 0} read, "
+            f"{getattr(usage, 'cache_creation_input_tokens', 0) or 0} written, "
+            f"{getattr(usage, 'input_tokens', 0) or 0} uncached input tokens"
+        )
 
     async def close(self) -> None:
         """

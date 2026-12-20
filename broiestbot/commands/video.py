@@ -50,19 +50,16 @@ async def get_all_live_twitch_streams() -> str:
     if token is None:
         return "🙁 twitch is down or something idk 🙁"
     try:
+        # Every broadcaster is checked before replying; this used to return on the first live
+        # stream it found, so a second streamer live at the same time never showed up.
         twitch_streams = []
-        i = 0
-        for user, broadcaster_id in TWITCH_BROADCASTERS.items():
+        for broadcaster_id in TWITCH_BROADCASTERS.values():
             stream = await get_live_twitch_stream(broadcaster_id, token)
             if stream:
-                i += 1
                 twitch_streams.append(stream)
-                if i == 1:
-                    twitch_streams.insert(0, "\n\n\n\n")
-                elif i > 1:
-                    return "\n-----------------------\n".join(twitch_streams)
-                return "".join(twitch_streams)
-        return "🚫🎮🙁 no memers streaming twitch rn 🙁🎮🚫"
+        if not twitch_streams:
+            return "🚫🎮🙁 no memers streaming twitch rn 🙁🎮🚫"
+        return "\n\n\n\n" + "\n-----------------------\n".join(twitch_streams)
     except ClientError as e:
         LOGGER.exception(f"ClientError while fetching Twitch streams: {e}")
         return "🙁 twitch is down or something idk 🙁"

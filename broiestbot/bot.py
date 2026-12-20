@@ -105,10 +105,9 @@ from config import (
     PRIMEIRA_LIGA_ID,
     YOUTUBE_VIDEO_ID_REGEX,
 )
-from database import async_session
-from database.models import Command, Phrase
 
 from .data import persist_chat_logs, persist_user_data
+from .data.triggers import CachedCommand, CachedPhrase, trigger_cache
 from .moderation import (
     PrivilegeLevel,
     ban_daddy_anons,
@@ -120,22 +119,14 @@ from .moderation import (
 from .moderation.users import ignored_user
 
 
-async def _db_fetch_command(cmd: str) -> Optional[Command]:
-    """Fetch a bot command from the database in its own async session."""
-    from sqlalchemy import select
-
-    async with async_session() as db:
-        result = await db.execute(select(Command).where(Command.command == cmd))
-        return result.scalars().first()
+async def _db_fetch_command(cmd: str) -> Optional[CachedCommand]:
+    """Look up a bot command, served from the in-memory `commands` snapshot."""
+    return await trigger_cache.command(cmd)
 
 
-async def _db_fetch_phrase(chat_message: str) -> Optional[Phrase]:
-    """Fetch a trigger phrase from the database in its own async session."""
-    from sqlalchemy import select
-
-    async with async_session() as db:
-        result = await db.execute(select(Phrase).where(Phrase.phrase == chat_message))
-        return result.scalars().one_or_none()
+async def _db_fetch_phrase(chat_message: str) -> Optional[CachedPhrase]:
+    """Look up a trigger phrase, served from the in-memory `phrases` snapshot."""
+    return await trigger_cache.phrase(chat_message)
 
 
 class Bot(chatango.Client):
@@ -461,8 +452,51 @@ class Bot(chatango.Client):
         self._log_message(room, user_name, message)
         await check_blacklisted_users(room, user_name, message)
         await ban_daddy_anons(room, user, message)
-        await persist_user_data(room_name, user, message, bot_username)
-        await persist_chat_logs(user_name, room_name, chat_message, bot_username)
+        # Logging a message to the DB has no bearing on how it's answered, so the writes run
+        # alongside routing rather than ahead of it: a reply no longer waits on two round trips.
+        # They're still awaited before this handler returns, so a message's task (and any test
+        # driving one) only finishes once its writes have.
+        persistence = asyncio.create_task(self._persist_message(room_name, user, message, bot_username))
+        try:
+            await self._route_message(room, message, user_name, chat_message, bot_username)
+        finally:
+            await persistence
+
+    @staticmethod
+    async def _persist_message(room_name: str, user: User, message: RoomMessage, bot_username: str) -> None:
+        """
+        Save the sender's metadata & the chat log concurrently, logging rather than raising failures.
+
+        :param str room_name: Lowercased name of the room the message was sent in.
+        :param User user: Sender of the message.
+        :param RoomMessage message: Message to persist.
+        :param str bot_username: Lowercased username of the running bot.
+
+        :returns: None
+        """
+        results = await asyncio.gather(
+            persist_user_data(room_name, user, message, bot_username),
+            persist_chat_logs(user.name, room_name, message.body, bot_username),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, Exception):
+                LOGGER.opt(exception=result).error(f"Failed to persist message from `{user.name}`: {result}")
+
+    async def _route_message(
+        self, room: Room, message: RoomMessage, user_name: str, chat_message: str, bot_username: str
+    ) -> None:
+        """
+        Answer a message with whichever single handler it calls for, if any.
+
+        :param Room room: Current Chatango room object.
+        :param RoomMessage message: Raw chat message submitted by a user.
+        :param str user_name: Sender's username.
+        :param str chat_message: Body of the message.
+        :param str bot_username: Lowercased username of the running bot.
+
+        :returns: None
+        """
         # The bot's own messages are logged like anyone else's, but never answered. An LLM reply
         # which happens to quote `@bro` (or an error reply tagging its own author) would otherwise
         # prompt the bot to answer itself, which in turn tags itself again, forever.

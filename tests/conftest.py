@@ -6,6 +6,8 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import delete
 
+from broiestbot.data.triggers import trigger_cache
+from broiestbot.data.users import _known_users
 from database import Session, async_session
 from database.models import Chat, ChatangoUser
 
@@ -21,8 +23,10 @@ def event_loop():
 
 @pytest.fixture(autouse=True)
 def cleanup_test_rows():
-    """Remove any test rows written during a test."""
+    """Remove any test rows written during a test, and forget them in the in-process caches."""
     yield
+    _known_users.clear()
+    trigger_cache.invalidate()
     with Session() as db:
         db.execute(delete(Chat).where(Chat.username.like(f"{TEST_USERNAME_PREFIX}%")))
         db.execute(delete(ChatangoUser).where(ChatangoUser.username.like(f"{TEST_USERNAME_PREFIX}%")))

@@ -2,6 +2,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
+from config import CHATANGO_BOTS
+
 
 class FakePipeline:
     """Queues commands and runs them back-to-back on `execute`, as a `MULTI`/`EXEC` block would."""
@@ -106,11 +108,9 @@ def tovala_poll_results() -> Dict[str, str]:
     """
     Example result of a collective Tovala sighting between all bots.
 
+    Built from `CHATANGO_BOTS`, so the expected result follows the configured bot list rather than
+    a copy of it that drifts (it went stale when `broiestbro` stopped counting as a bot).
+
     :returns: Dict[str, str]
     """
-    return {
-        "broiestbro": str(1),
-        "broiestbot": str(1),
-        "acleebot": str(1),
-        "lmaolover": str(1),
-    }
+    return {username.lower(): str(1) for username in CHATANGO_BOTS}
