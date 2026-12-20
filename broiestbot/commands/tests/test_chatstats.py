@@ -83,9 +83,18 @@ def test_commands_and_bots_are_left_out():
         ChatLine("chatter", "real talk", START),
         ChatLine("chatter", "!fixtures", START),
         ChatLine("BroiestBot", "bot reply", START),
-        ChatLine("broiestbro", "another bot reply", START),
+        ChatLine("acleebot", "another bot reply", START),
     ]
     assert select_tldr_window(lines, "todd") == [lines[0]]
+
+
+def test_broiestbro_is_a_regular_chatter():
+    """`broiestbro` was taken off `CHATANGO_BOTS`, so what it says belongs in the recap."""
+    lines = [
+        ChatLine("chatter", "real talk", START),
+        ChatLine("broiestbro", "bro talk", START),
+    ]
+    assert select_tldr_window(lines, "todd") == lines
 
 
 def test_an_older_own_message_is_not_used_when_a_newer_one_exists():
