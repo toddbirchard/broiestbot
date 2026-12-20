@@ -1,5 +1,6 @@
 """Match breakdown of all live fixtures."""
 
+import asyncio
 from typing import List, Optional, cast
 
 from aiohttp import ClientError
@@ -14,7 +15,7 @@ from config import (
     FOOTY_LIVE_SCORED_LEAGUES,
 )
 
-from .util import filter_league_fixtures
+from .util import filter_league_fixtures, footy_request_limiter, gather_limited
 
 
 async def footy_live_fixtures(username: str, subs=False) -> str:
@@ -27,18 +28,25 @@ async def footy_live_fixtures(username: str, subs=False) -> str:
     :returns: str
     """
     live_fixtures = "\n\n\n"
-    i = 0
-    for league_name, league_id in FOOTY_LIVE_SCORED_LEAGUES.items():
-        live_league_fixtures = await footy_live_fixtures_per_league(league_id, league_name, username, subs=subs)
-        if live_league_fixtures is not None and i < 6:
-            i += 1
-            live_fixtures += live_league_fixtures + "\n"
+    limiter = footy_request_limiter()
+    # Leagues are built concurrently, sharing one cap on in-flight requests, then the first six
+    # with live fixtures are kept in config order — the same six the sequential loop picked.
+    leagues = await asyncio.gather(
+        *(
+            footy_live_fixtures_per_league(league_id, league_name, username, subs=subs, limiter=limiter)
+            for league_name, league_id in FOOTY_LIVE_SCORED_LEAGUES.items()
+        )
+    )
+    for live_league_fixtures in [league for league in leagues if league is not None][:6]:
+        live_fixtures += live_league_fixtures + "\n"
     if live_fixtures == "\n\n\n":
         return emojize(":warning: No live fixtures :warning:", language="en")
     return live_fixtures
 
 
-async def footy_live_fixtures_per_league(league_id: int, league_name: str, username: str, subs=False) -> Optional[str]:
+async def footy_live_fixtures_per_league(
+    league_id: int, league_name: str, username: str, subs=False, limiter: Optional[asyncio.Semaphore] = None
+) -> Optional[str]:
     """
     Construct summary of events for all live fixtures in a given league.
 
@@ -46,15 +54,22 @@ async def footy_live_fixtures_per_league(league_id: int, league_name: str, usern
     :param str league_name: Name of league or cup fixtures belong to.
     :param str username: Name of user who triggered the command.
     :param bool subs: Whether to include substitutions in match summaries.
+    :param Optional[asyncio.Semaphore] limiter: Request cap shared with the other leagues of one
+        command; a league fetched on its own gets one of its own.
 
     :returns: Optional[str]
     """
     try:
         live_fixtures = "\n\n\n\n"
-        fixtures = await fetch_live_fixtures(league_id, username)
+        limiter = limiter or footy_request_limiter()
+        async with limiter:
+            fixtures = await fetch_live_fixtures(league_id)
         if fixtures:
+            fixture_events = await gather_limited(
+                limiter, (fetch_events_per_live_fixture(fixture["fixture"]["id"]) for fixture in fixtures)
+            )
             live_fixtures += emojize(f"<b>{league_name}</b>\n", language="en")
-            for i, fixture in enumerate(fixtures):
+            for i, (fixture, fixture_events_response) in enumerate(zip(fixtures, fixture_events)):
                 home_team = fixture["teams"]["home"].get("name", "")
                 away_team = fixture["teams"]["away"].get("name", "")
                 home_score = fixture["goals"].get("home", "")
@@ -63,7 +78,6 @@ async def footy_live_fixtures_per_league(league_id: int, league_name: str, usern
                 venue = fixture["fixture"]["venue"].get("name", "")
                 live_fixture = f'<b>{away_team} {away_score} @ {home_team} {home_score}</b>\n<i>{venue}, {elapsed}"</i>'
                 live_fixtures += live_fixture
-                fixture_events_response = await fetch_events_per_live_fixture(fixture["fixture"]["id"])
                 if fixture_events_response:
                     live_fixture_events = parse_events_per_live_fixture(fixture_events_response, subs=subs)
                     if live_fixture_events is not None:
@@ -82,17 +96,20 @@ async def footy_live_fixtures_per_league(league_id: int, league_name: str, usern
     return None
 
 
-async def fetch_live_fixtures(league_id: int, tz_name: str) -> Optional[List[dict]]:
+async def fetch_live_fixtures(league_id: int) -> Optional[List[dict]]:
     """
     Fetch live footy fixtures across EPL, LIGA, BUND, FA, UCL, EUROPA, etc.
 
+    No `timezone` is sent: it only reformats timestamps like `fixture.date`, and live replies show
+    the score & elapsed minute, never a kickoff time. (Callers used to pass the username as the
+    timezone, which API-Football tolerated.)
+
     :param int league_id: ID of footy league/cup.
-    :param str tz_name: Timezone of the user who triggered the command.
 
     :returns: Optional[List[dict]]
     """
     try:
-        params: dict[str, str | int] = {"league": league_id, "live": "all", "timezone": tz_name}
+        params: dict[str, str | int] = {"league": league_id, "live": "all"}
         session = await get_http_session()
         async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
             if resp.status == 200:
@@ -198,76 +215,3 @@ def parse_events_per_live_fixture(events: List[dict], subs=False) -> Optional[st
     except Exception as e:
         LOGGER.exception(f"Unexpected error while compiling events in live fixture: {e}")
     return None
-
-
-'''
-def footy_live_fixture_stats(room: str, username: str, subs=False) -> str:
-    """
-    Fetch live fixtures for EPL, LIGA, BUND, FA, UCL, EUROPA, etc.
-
-    :param str room: Chatango room in which command was triggered.
-    :param str username: Name of user who triggered the command.
-    :param bool subs: Whether to include substitutions in match summaries.
-
-    :returns: str
-    """
-    live_fixtures = "\n\n\n\n"
-    i = 0
-    for league_name, league_id in FOOTY_LIVE_SCORED_LEAGUES.items():
-        live_league_fixtures = footy_live_fixture_stats_per_league(league_id, league_name, room, username, subs=subs)
-        if live_league_fixtures is not None and i < 6:
-            i += 1
-            live_fixtures += live_league_fixtures + "\n"
-    if live_fixtures == "\n\n\n\n":
-        return emojize(":warning: No live fixtures :warning:", language="en")
-    return live_fixtures
-
-
-def footy_live_fixture_stats_per_league(
-    league_id: int, league_name: str, room: str, username: str, subs=False
-) -> Optional[str]:
-    """
-    Construct summary of stats for all live fixtures in a given league.
-
-    :param int league_id: ID of footy league/cup.
-    :param str league_name: Name of league or cup fixtures belong to.
-    :param str room: Chatango room in which command was triggered.
-    :param str username: Name of user who triggered the command.
-    :param bool subs: Whether to include substitutions in match summaries.
-
-    :returns: Optional[str]
-    """
-    try:
-        live_fixtures = "\n\n\n"
-        tz_name = get_preferred_timezone(room, username)
-        fixtures = fetch_live_fixtures(league_id, tz_name)
-        if bool(fixtures):
-            live_fixtures += emojize(f"<b>{league_name}</b>\n", language="en")
-            for i, fixture in enumerate(fixtures):
-                fixture_id = fixture["fixture"]["id"]
-                home_team_name = fixture["teams"]["home"]["name"]
-                away_team_name = fixture["teams"]["away"]["name"]
-                home_score = fixture["goals"]["home"]
-                away_score = fixture["goals"]["away"]
-                elapsed = fixture["fixture"]["status"]["elapsed"]
-                venue = fixture["fixture"]["venue"]["name"]
-                live_fixture = (
-                    f"<b>{home_team_name} {home_score} - {away_team_name} {away_score}</b>\n<i>{venue}, {elapsed}</i>"
-                )
-                live_fixtures += live_fixture
-                events = get_stats_per_live_fixture(fixture_id)
-                if events:
-                    live_fixtures += events
-                if i < len(fixtures):
-                    live_fixtures += "\n\n\n"
-            if live_fixtures != "\n\n\n":
-                return live_fixtures
-        return None
-    except HTTPError as e:
-        LOGGER.error(f"HTTPError while fetching live fixtures: {e.response.content}")
-    except KeyError as e:
-        LOGGER.error(f"KeyError while fetching live fixtures: {e}")
-    except Exception as e:
-        LOGGER.error(f"Unexpected error when fetching live fixtures: {e}")
-
-'''

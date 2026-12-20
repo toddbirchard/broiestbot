@@ -1,8 +1,19 @@
 """Helpers for footy commands."""
 
+import asyncio
 import time
 from datetime import datetime, timedelta, tzinfo
-from typing import Collection, Dict, List, Optional, Pattern, Tuple
+from typing import (
+    Awaitable,
+    Collection,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Pattern,
+    Tuple,
+    TypeVar,
+)
 
 import pytz
 from aiohttp import ClientError
@@ -31,6 +42,7 @@ from config import (
     FOOTY_LEAGUE_TEAM_FILTERS,
     FOOTY_LEAGUE_TEAMS_CACHE_TTL,
     FOOTY_LEAGUE_UNFILTERED_ROUNDS,
+    FOOTY_MAX_CONCURRENT_REQUESTS,
     FOOTY_TEAMS_ENDPOINT,
     FOOTY_YOUTH_FILTERED_LEAGUES,
     FOOTY_YOUTH_TEAM_REGEX,
@@ -57,6 +69,39 @@ from config import (
 # (non-empty) fetch is cached, and a failed refresh keeps serving the last roster fetched, since a
 # roster a day (or a season) out of date beats filtering every fixture of a cup away.
 _LEAGUE_TEAMS_CACHE: Dict[int, Tuple[float, int, List[int]]] = {}
+
+T = TypeVar("T")
+
+
+def footy_request_limiter() -> asyncio.Semaphore:
+    """
+    Build the semaphore one footy command invocation shares across all of its API requests.
+
+    :returns: asyncio.Semaphore sized by `FOOTY_MAX_CONCURRENT_REQUESTS`.
+    """
+    return asyncio.Semaphore(FOOTY_MAX_CONCURRENT_REQUESTS)
+
+
+async def gather_limited(semaphore: asyncio.Semaphore, coros: Iterable[Awaitable[T]]) -> List[T]:
+    """
+    Await requests concurrently, at most `semaphore`'s capacity at a time, returning results in order.
+
+    Create one semaphore per command invocation (from `FOOTY_MAX_CONCURRENT_REQUESTS`) and share it
+    across every wave of that command's requests, so its leagues and fixtures together stay under
+    the cap. Only wrap leaf requests with it, never a coroutine which itself waits on the same
+    semaphore, or the two can deadlock. Exceptions propagate as with `asyncio.gather`.
+
+    :param asyncio.Semaphore semaphore: Shared limit on concurrent requests.
+    :param Iterable[Awaitable[T]] coros: Requests to run.
+
+    :returns: List[T] — results in the order the requests were given.
+    """
+
+    async def limited(coro: Awaitable[T]) -> T:
+        async with semaphore:
+            return await coro
+
+    return list(await asyncio.gather(*(limited(coro) for coro in coros)))
 
 
 async def get_preferred_time_format(

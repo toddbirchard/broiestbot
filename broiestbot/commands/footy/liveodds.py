@@ -1,5 +1,6 @@
 """Live betting odds for currently-active footy fixtures."""
 
+import asyncio
 from typing import Optional, cast
 
 from aiohttp import ClientError
@@ -14,7 +15,7 @@ from config import (
 )
 
 from .live import fetch_live_fixtures
-from .util import abbreviate_team_name
+from .util import abbreviate_team_name, footy_request_limiter, gather_limited
 
 
 async def footy_live_odds(username: str) -> str:
@@ -26,36 +27,49 @@ async def footy_live_odds(username: str) -> str:
     :returns: str
     """
     all_odds = "\n\n\n"
-    i = 0
-    for league_name, league_id in FOOTY_LIVE_ODDS_LEAGUES.items():
-        league_odds = await footy_live_odds_per_league(league_id, league_name, username)
-        if league_odds is not None and i < 6:
-            i += 1
-            all_odds += league_odds + "\n"
+    limiter = footy_request_limiter()
+    # Leagues are built concurrently, sharing one cap on in-flight requests, then the first six
+    # with odds are kept in config order — the same six the sequential loop picked.
+    leagues = await asyncio.gather(
+        *(
+            footy_live_odds_per_league(league_id, league_name, username, limiter=limiter)
+            for league_name, league_id in FOOTY_LIVE_ODDS_LEAGUES.items()
+        )
+    )
+    for league_odds in [league for league in leagues if league is not None][:6]:
+        all_odds += league_odds + "\n"
     if all_odds == "\n\n\n":
         return emojize(":warning: No live odds available :warning:", language="en")
     return all_odds
 
 
-async def footy_live_odds_per_league(league_id: int, league_name: str, username: str) -> Optional[str]:
+async def footy_live_odds_per_league(
+    league_id: int, league_name: str, username: str, limiter: Optional[asyncio.Semaphore] = None
+) -> Optional[str]:
     """
     Fetch and format live 1X2 odds for all active fixtures in a given league.
 
     :param int league_id: ID of footy league/cup.
     :param str league_name: Display name of the league.
     :param str username: Name of user who triggered the command.
+    :param Optional[asyncio.Semaphore] limiter: Request cap shared with the other leagues of one
+        command; a league fetched on its own gets one of its own.
 
     :returns: Optional[str]
     """
     try:
-        fixtures = await fetch_live_fixtures(league_id, username)
+        limiter = limiter or footy_request_limiter()
+        async with limiter:
+            fixtures = await fetch_live_fixtures(league_id)
         if not fixtures:
             return None
 
+        fixture_ids = [fixture["fixture"]["id"] for fixture in fixtures]
+        odds_responses = await gather_limited(
+            limiter, (fetch_live_odds_per_fixture(fixture_id) for fixture_id in fixture_ids)
+        )
         odds_by_fixture = {}
-        for fixture in fixtures:
-            fixture_id = fixture["fixture"]["id"]
-            fixture_odds = await fetch_live_odds_per_fixture(fixture_id)
+        for fixture_id, fixture_odds in zip(fixture_ids, odds_responses):
             if not fixture_odds:
                 continue
             for entry in fixture_odds:

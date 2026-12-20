@@ -8,6 +8,7 @@ from logger import LOGGER
 
 from broiestbot.bot import Bot
 from broiestbot.commands import close_redgifs_client
+from broiestbot.data.triggers import trigger_cache
 from clients import llm_client
 from config import (
     CHATANGO_ROOMS,
@@ -49,6 +50,7 @@ async def _handle_lifespan(receive, send) -> None:
         message = await receive()
         if message["type"] == "lifespan.startup":
             await init_db()
+            await trigger_cache.warm()
             rooms = CHATANGO_ROOMS if ENVIRONMENT == "production" else [CHATANGO_TEST_ROOM]
             LOGGER.info(f'Starting bot in {ENVIRONMENT} mode, joining: {", ".join(rooms)}')
             _bot_task = asyncio.create_task(_run_bot(rooms))

@@ -7,15 +7,14 @@ from emoji import emojize
 from http_client import get_http_session
 from logger import LOGGER
 
-from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     FOOTY_FIXTURE_STATS_ENDPOINT,
-    FOOTY_FIXTURES_ENDPOINT,
     FOOTY_HTTP_HEADERS,
     FOOTY_LIVE_STATS_LEAGUES,
 )
 
 from .live import fetch_live_fixtures
+from .util import footy_request_limiter, gather_limited
 
 
 async def footy_stats_for_live_fixtures(room: str, username: str) -> Optional[str]:
@@ -28,20 +27,30 @@ async def footy_stats_for_live_fixtures(room: str, username: str) -> Optional[st
     """
     try:
         live_fixture_stats_response = "\n\n\n"
-        tz_name = await get_preferred_timezone(room, username)
-        for league_name, league_id in FOOTY_LIVE_STATS_LEAGUES.items():
-            live_league_fixtures = await fetch_live_fixtures(league_id, tz_name)
-            if live_league_fixtures and bool(live_league_fixtures) and live_league_fixtures != []:
+        limiter = footy_request_limiter()
+        # Every league's live fixtures in one concurrent wave, then every fixture's stats in a second.
+        leagues = list(FOOTY_LIVE_STATS_LEAGUES.items())
+        fixtures_by_league = await gather_limited(limiter, (fetch_live_fixtures(league_id) for _, league_id in leagues))
+        live_fixtures = [
+            fixture
+            for league_fixtures in fixtures_by_league
+            for fixture in league_fixtures or []
+            if fixture.get("fixture")
+        ]
+        fixture_stats = await gather_limited(
+            limiter, (fetch_stats_per_live_fixture(fixture["fixture"]["id"]) for fixture in live_fixtures)
+        )
+        stats_by_fixture = {id(fixture): stats for fixture, stats in zip(live_fixtures, fixture_stats)}
+        for (league_name, _), league_fixtures in zip(leagues, fixtures_by_league):
+            if league_fixtures:
                 live_fixture_stats_response += f"<b>{league_name}</b>\n"
-                for fixture in live_league_fixtures:
-                    if fixture.get("fixture"):
-                        fixture_id = fixture["fixture"]["id"]
-                        raw_live_fixture_stats = await fetch_stats_per_live_fixture(fixture_id)
-                        live_fixture_score = await get_fixture_score(fixture_id)
-                        if raw_live_fixture_stats and live_fixture_score:
-                            live_fixture_stats = parse_live_fixture_stats(raw_live_fixture_stats, live_fixture_score)
-                            if live_fixture_stats:
-                                live_fixture_stats_response += live_fixture_stats
+                for fixture in league_fixtures:
+                    raw_live_fixture_stats = stats_by_fixture.get(id(fixture))
+                    if raw_live_fixture_stats:
+                        # The live fixtures payload already carries the score; it used to be re-fetched per fixture.
+                        live_fixture_stats = parse_live_fixture_stats(raw_live_fixture_stats, fixture_score(fixture))
+                        if live_fixture_stats:
+                            live_fixture_stats_response += live_fixture_stats
         if live_fixture_stats_response != "\n\n\n":
             live_fixture_stats_response = live_fixture_stats_response.rsplit("\n-------------------\n\n", 1)[0]
             return emojize(live_fixture_stats_response, language="en")
@@ -124,29 +133,13 @@ def unpack_team_statistics(team_stats_list: list) -> dict:
     return team_stats
 
 
-async def get_fixture_score(fixture_id: int) -> Optional[Tuple[int, int]]:
+def fixture_score(fixture: dict) -> Tuple[int, int]:
     """
-    Fetch the current score for a given fixture.
+    Read the current score off a fixture from the live fixtures payload.
 
-    :param int fixture_id: ID of the fixture.
+    :param dict fixture: Single fixture as returned by `fetch_live_fixtures`.
 
-    :returns: Optional[Tuple[int, int]]
+    :returns: Tuple[int, int] — home & away goals.
     """
-    try:
-        params = {"id": fixture_id}
-        session = await get_http_session()
-        async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
-            fixture_data = (await resp.json(content_type=None))["response"]
-        if fixture_data and len(fixture_data) > 0:
-            goals = fixture_data[0].get("goals", {})
-            home_goals = goals.get("home", 0)
-            away_goals = goals.get("away", 0)
-            return home_goals, away_goals
-        return 0, 0
-    except ClientError as e:
-        LOGGER.error(f"ClientError while fetching fixture score: {e}")
-    except KeyError as e:
-        LOGGER.error(f"KeyError while fetching fixture score: {e}")
-    except Exception as e:
-        LOGGER.error(f"Unexpected error when fetching fixture score: {e}")
-    return None
+    goals = fixture.get("goals") or {}
+    return goals.get("home", 0), goals.get("away", 0)

@@ -49,7 +49,7 @@ Handlers which talk to an HTTP API are **coroutines** built on `aiohttp`, and `c
 - Catch `aiohttp.ClientError` (and `ClientResponseError` before it, when the status matters) where `requests.exceptions.HTTPError` used to be caught.
 
 `database/__init__.py` exposes both engines to match:
-- `async_session` (aiomysql, `NullPool`) — for `await`ed DB access on the event loop; used by `bot.py`'s command/phrase lookups and by any async handler (`footy/util.py`, `weather.py`).
+- `async_session` (aiomysql, `NullPool`) — for `await`ed DB access on the event loop; used by the in-memory trigger cache's reloads (`broiestbot/data/triggers.py`), per-message persistence, and any async handler (`footy/util.py`, `weather.py`).
 - `Session` (pymysql) — for the synchronous handlers running inside `to_thread` (e.g. `polls/`).
 
 ### Package Layout
