@@ -1067,6 +1067,14 @@ FOOTY_LEAGUE_TEAMS_CACHE_TTL = 24 * 60 * 60
 # dozens of sequential round trips into a few waves, while this cap keeps a single command from
 # bursting past the plan's per-minute rate limit.
 FOOTY_MAX_CONCURRENT_REQUESTS = int(getenv("FOOTY_MAX_CONCURRENT_REQUESTS", "6"))
+# A concurrency cap is not a rate cap: six requests in flight at ~200ms each is ~30 a second, and
+# API-Football also enforces a per-second limit (5/s on Pro, 7/s on Ultra, 15/s on Mega). Bursting
+# past it gets most of a command's requests refused, which reads as "nothing live". Every request
+# started through a footy request limiter is spaced at least 1/this seconds apart, process-wide,
+# so two commands at once share the budget. 0 disables pacing.
+FOOTY_MAX_REQUESTS_PER_SECOND = float(getenv("FOOTY_MAX_REQUESTS_PER_SECOND", "4"))
+# A request refused for rate limiting is retried once, after this many seconds.
+FOOTY_RATE_LIMIT_RETRY_DELAY = float(getenv("FOOTY_RATE_LIMIT_RETRY_DELAY", "1"))
 
 # Friendlies fill international breaks & preseasons with youth sides (`England U17`, `Arsenal U21`),
 # which are dropped from every footy command. Reserve sides (`Barcelona B`, `Rangers II`) are kept.

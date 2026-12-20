@@ -407,7 +407,18 @@ fetch every league concurrently, then every fixture's details (events / stats / 
 second wave, through `footy/util.py:gather_limited`. Each invocation builds one semaphore with
 `footy_request_limiter()` (`FOOTY_MAX_CONCURRENT_REQUESTS`, default 6) and shares it across both waves,
 so a command never has more than that many API-Football requests in flight. Wrap only leaf requests in
-it — a coroutine which itself waits on the same semaphore can deadlock. Leagues are still shown in
+it — a coroutine which itself waits on the same semaphore can deadlock.
+
+The cap bounds requests *in flight*, not requests *per second*, and API-Football enforces both a
+per-minute and a per-second limit (5/s on Pro). Six in flight at ~200ms each is ~30/s, so the
+limiter is a `FootyRequestLimiter`: a semaphore whose every acquire also waits for a slot from
+`wait_for_footy_request_slot`, which spaces request starts `1 / FOOTY_MAX_REQUESTS_PER_SECOND`
+apart **process-wide**, so two commands at once share one budget. Without it, the first concurrent
+`!liveodds` got most requests refused and replied "No live odds available" mid-matchday.
+`fetch_footy_response` reads a reply and treats a refusal as a failure, never as an empty list: a
+RapidAPI 429 or API-Sports' 200-with-`errors.rateLimit` is retried once after
+`FOOTY_RATE_LIMIT_RETRY_DELAY`, and any other `errors` payload returns `None` with a log line. The
+footy tests' conftest turns pacing off; `test_rate_limit.py` turns it back on to test it. Leagues are still shown in
 config order and capped as before (first six with results, etc.), whichever request finishes first.
 `footystats` reads each fixture's score off the live fixtures payload rather than re-fetching it.
 
