@@ -196,7 +196,7 @@ class BaseLLMClient:
     async def generate_response(
         self,
         messages,
-        max_tokens=4096,
+        max_tokens=6000,
         fetch_hosts: Optional[list] = None,
         chat_message: Optional[str] = None,
         room_name: Optional[str] = None,
@@ -417,7 +417,7 @@ class BaseLLMClient:
     def format_chat_history(
         history,
         format_type="messages",
-        max_messages=18,
+        max_messages=40,
         cutoff_message=None,
         cutoff_user=None,
     ) -> Optional[Union[list, str]]:

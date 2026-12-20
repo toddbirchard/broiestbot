@@ -42,7 +42,7 @@ class OpenAIClient(BaseLLMClient):
     async def generate_response(
         self,
         messages,
-        max_tokens=4096,
+        max_tokens=6000,
         fetch_hosts: Optional[list] = None,
         chat_message: Optional[str] = None,
         room_name: Optional[str] = None,

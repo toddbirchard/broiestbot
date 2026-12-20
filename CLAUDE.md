@@ -271,6 +271,23 @@ first; phrases match a whole message exactly, so the two never compete.
   Reddit and the permalink it redirects to is rewritten. Old Reddit only serves this to the
   unfurler user agent — a desktop browser UA gets a page with no OpenGraph at all.
 
+### Live EPL Table
+
+`!epltable` calls `standings.py:league_table_standings(EPL_LEAGUE_ID, live=True)`. API-Football's
+`/standings` refreshes only about hourly, so it never includes matches in play. The live path fetches the
+league's `live=all` fixtures alongside the standings and applies each at its current score
+(`apply_live_matches`). It re-ranks on points, then goal difference, then goals scored, and any tie past
+those keeps the official order, since head-to-head isn't computed. A team in play is shown with 🔴, its
+score and clock, and an arrow for its move from the official rank. The other `*table` commands
+leave `live` off and render exactly as before.
+
+- **Nothing is double-counted.** Only fixtures whose status is in `FOOTY_XI_LIVE_STATUSES` are applied.
+  The flip side: once a match ends, it disappears from the table until the hourly standings pick it up.
+- **No team filter.** `fetch_live_league_fixtures` skips `filter_league_fixtures` on purpose, because a
+  table needs every match. Reuse it, not `live.py:fetch_live_fixtures`, if this is extended to a
+  team-filtered league such as La Liga.
+- A failed live fetch falls back to the official table without saying so.
+
 ### Sumo
 
 `!sumo` (upcoming bouts) and `!todaysumo` (today's card) both render torikumi from sumo-api.com,

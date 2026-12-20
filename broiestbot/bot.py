@@ -279,7 +279,7 @@ class Bot(chatango.Client):
         elif cmd_type == "sms" and args and user_name and content:
             return await asyncio.to_thread(send_text_message, args, user_name, content)
         elif cmd_type == "epltable":
-            return await league_table_standings(EPL_LEAGUE_ID)
+            return await league_table_standings(EPL_LEAGUE_ID, live=True)
         elif cmd_type == "ligatable":
             return await league_table_standings(LIGA_LEAGUE_ID)
         elif cmd_type == "bundtable":
