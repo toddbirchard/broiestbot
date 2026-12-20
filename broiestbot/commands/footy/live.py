@@ -15,7 +15,12 @@ from config import (
     FOOTY_LIVE_SCORED_LEAGUES,
 )
 
-from .util import filter_league_fixtures, footy_request_limiter, gather_limited
+from .util import (
+    fetch_footy_response,
+    filter_league_fixtures,
+    footy_request_limiter,
+    gather_limited,
+)
 
 
 async def footy_live_fixtures(username: str, subs=False) -> str:
@@ -111,10 +116,11 @@ async def fetch_live_fixtures(league_id: int) -> Optional[List[dict]]:
     try:
         params: dict[str, str | int] = {"league": league_id, "live": "all"}
         session = await get_http_session()
-        async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
-            if resp.status == 200:
-                fixtures = await resp.json(content_type=None)
-                return await filter_league_fixtures(fixtures.get("response"), league_id)
+        fixtures = await fetch_footy_response(
+            session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, f"live fixtures for league {league_id}"
+        )
+        if fixtures is not None:
+            return await filter_league_fixtures(fixtures, league_id)
     except ClientError as e:
         LOGGER.exception(f"ClientError while fetching footy fixtures: {e}")
     except KeyError as e:

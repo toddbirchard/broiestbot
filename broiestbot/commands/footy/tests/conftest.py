@@ -4,6 +4,20 @@ from typing import List
 
 import pytest
 
+from broiestbot.commands.footy import util
+
+
+@pytest.fixture(autouse=True)
+def no_footy_request_pacing(monkeypatch):
+    """
+    Turn off per-second request pacing & the rate-limit retry wait, which would otherwise make every
+    fan-out test sleep. Tests of the pacing itself set these back explicitly.
+    """
+    monkeypatch.setattr(util, "FOOTY_MAX_REQUESTS_PER_SECOND", 0)
+    monkeypatch.setattr(util, "FOOTY_RATE_LIMIT_RETRY_DELAY", 0)
+    monkeypatch.setattr(util, "_next_footy_request_at", 0.0)
+
+
 # ---------------------------------------------------------------------------
 # Live fixture events (API-Football /v3/fixtures/events?fixture=<id>)
 # ---------------------------------------------------------------------------

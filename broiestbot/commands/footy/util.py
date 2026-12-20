@@ -4,19 +4,22 @@ import asyncio
 import time
 from datetime import datetime, timedelta, tzinfo
 from typing import (
+    Any,
     Awaitable,
     Collection,
     Dict,
     Iterable,
     List,
+    Literal,
     Optional,
     Pattern,
     Tuple,
     TypeVar,
+    cast,
 )
 
 import pytz
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientSession
 from http_client import get_http_session
 from logger import LOGGER
 from pytz import BaseTzInfo
@@ -43,6 +46,8 @@ from config import (
     FOOTY_LEAGUE_TEAMS_CACHE_TTL,
     FOOTY_LEAGUE_UNFILTERED_ROUNDS,
     FOOTY_MAX_CONCURRENT_REQUESTS,
+    FOOTY_MAX_REQUESTS_PER_SECOND,
+    FOOTY_RATE_LIMIT_RETRY_DELAY,
     FOOTY_TEAMS_ENDPOINT,
     FOOTY_YOUTH_FILTERED_LEAGUES,
     FOOTY_YOUTH_TEAM_REGEX,
@@ -73,13 +78,120 @@ _LEAGUE_TEAMS_CACHE: Dict[int, Tuple[float, int, List[int]]] = {}
 T = TypeVar("T")
 
 
+# Monotonic time before which the next paced footy request may not start. Shared by every
+# command in the process; asyncio runs one coroutine at a time, so reading and advancing it with
+# no `await` in between needs no lock (and so is safe across the test suite's many event loops).
+_next_footy_request_at = 0.0
+
+
+async def wait_for_footy_request_slot() -> None:
+    """
+    Wait until another API-Football request may start under `FOOTY_MAX_REQUESTS_PER_SECOND`.
+
+    Slots are handed out in call order, `1 / FOOTY_MAX_REQUESTS_PER_SECOND` seconds apart, so a
+    burst queues up behind the per-second limit instead of being refused by it.
+
+    :returns: None
+    """
+    global _next_footy_request_at
+    if FOOTY_MAX_REQUESTS_PER_SECOND <= 0:
+        return
+    now = time.monotonic()
+    slot = max(now, _next_footy_request_at)
+    _next_footy_request_at = slot + 1 / FOOTY_MAX_REQUESTS_PER_SECOND
+    if slot > now:
+        await asyncio.sleep(slot - now)
+
+
+class FootyRequestLimiter(asyncio.Semaphore):
+    """
+    A semaphore which also paces: each acquire waits for a slot from `wait_for_footy_request_slot`.
+
+    The semaphore caps requests in flight per command; the pacing caps requests started per second
+    across the whole process. Both are needed: the cap alone let a command fire ~30 requests a
+    second, well past API-Football's per-second limit.
+    """
+
+    async def acquire(self) -> Literal[True]:
+        await super().acquire()
+        try:
+            await wait_for_footy_request_slot()
+        except BaseException:
+            self.release()
+            raise
+        return True
+
+
 def footy_request_limiter() -> asyncio.Semaphore:
     """
-    Build the semaphore one footy command invocation shares across all of its API requests.
+    Build the limiter one footy command invocation shares across all of its API requests.
 
-    :returns: asyncio.Semaphore sized by `FOOTY_MAX_CONCURRENT_REQUESTS`.
+    :returns: FootyRequestLimiter sized by `FOOTY_MAX_CONCURRENT_REQUESTS` and paced by
+        `FOOTY_MAX_REQUESTS_PER_SECOND`.
     """
-    return asyncio.Semaphore(FOOTY_MAX_CONCURRENT_REQUESTS)
+    return FootyRequestLimiter(FOOTY_MAX_CONCURRENT_REQUESTS)
+
+
+def footy_rate_limited(status: int, payload: Any) -> bool:
+    """
+    Tell whether an API-Football reply refused the request for rate limiting.
+
+    RapidAPI's gateway answers with a 429. API-Sports itself answers 200 with an `errors` object
+    naming `rateLimit` and an empty `response`, which is otherwise indistinguishable from "no
+    fixtures".
+
+    :param int status: HTTP status of the reply.
+    :param Any payload: Decoded JSON body, if any.
+
+    :returns: bool
+    """
+    if status == 429:
+        return True
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    return isinstance(errors, dict) and "rateLimit" in errors
+
+
+async def fetch_footy_response(
+    session: ClientSession, endpoint: str, params: Dict[str, Any], headers: Dict[str, str], label: str
+) -> Optional[List[dict]]:
+    """
+    GET an API-Football endpoint and return its `response` list, or None if the request failed.
+
+    A failure is logged with its status & body instead of being returned as an empty list, so a
+    refused request can't pass for "nothing live". One refused for rate limiting is retried once,
+    after `FOOTY_RATE_LIMIT_RETRY_DELAY` and a fresh pacing slot. The caller passes in the session,
+    so tests patching its own module's `get_http_session` still reach this.
+
+    :param ClientSession session: Shared aiohttp session.
+    :param str endpoint: API-Football endpoint URL.
+    :param Dict[str, Any] params: Query parameters.
+    :param Dict[str, str] headers: Request headers (API key & host).
+    :param str label: What is being fetched, for log lines.
+
+    :returns: Optional[List[dict]]
+    """
+    for attempt in range(2):
+        if attempt:
+            await asyncio.sleep(FOOTY_RATE_LIMIT_RETRY_DELAY)
+            await wait_for_footy_request_slot()
+        async with session.get(endpoint, headers=headers, params=params) as resp:
+            body = await resp.text()
+            try:
+                payload = await resp.json(content_type=None)
+            except ValueError:
+                payload = None
+            status = resp.status
+        if footy_rate_limited(status, payload):
+            LOGGER.warning(f"Rate limited fetching {label} (attempt {attempt + 1}): {status} {body[:300]}")
+            continue
+        if status != 200 or not isinstance(payload, dict):
+            LOGGER.warning(f"Failed to fetch {label}: {status} {body[:300]}")
+            return None
+        if payload.get("errors"):
+            LOGGER.warning(f"API-Football refused {label}: {payload['errors']}")
+            return None
+        return cast(List[dict], payload.get("response") or [])
+    return None
 
 
 async def gather_limited(semaphore: asyncio.Semaphore, coros: Iterable[Awaitable[T]]) -> List[T]:

@@ -1,7 +1,7 @@
 """Live betting odds for currently-active footy fixtures."""
 
 import asyncio
-from typing import Optional, cast
+from typing import Optional
 
 from aiohttp import ClientError
 from emoji import emojize
@@ -15,7 +15,12 @@ from config import (
 )
 
 from .live import fetch_live_fixtures
-from .util import abbreviate_team_name, footy_request_limiter, gather_limited
+from .util import (
+    abbreviate_team_name,
+    fetch_footy_response,
+    footy_request_limiter,
+    gather_limited,
+)
 
 
 async def footy_live_odds(username: str) -> str:
@@ -126,14 +131,12 @@ async def fetch_live_odds_per_fixture(fixture_id: int) -> Optional[list]:
     try:
         params = {"fixture": fixture_id}
         session = await get_http_session()
-        async with session.get(FOOTY_LIVE_ODDS_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
-            body = await resp.text()
-            if resp.status == 200:
-                data = (await resp.json(content_type=None)).get("response", [])
-                if not data:
-                    LOGGER.warning(f"Empty live odds response for fixture {fixture_id}: {body[:300]}")
-                return cast(Optional[list], data)
-            LOGGER.warning(f"Non-200 live odds response for fixture {fixture_id}: {resp.status} {body[:300]}")
+        data = await fetch_footy_response(
+            session, FOOTY_LIVE_ODDS_ENDPOINT, params, FOOTY_HTTP_HEADERS, f"live odds for fixture {fixture_id}"
+        )
+        if data == []:
+            LOGGER.warning(f"Empty live odds response for fixture {fixture_id}")
+        return data
     except ClientError as e:
         LOGGER.exception(f"ClientError fetching live odds for fixture {fixture_id}: {e}")
     except Exception as e:
