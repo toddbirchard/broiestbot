@@ -19,6 +19,8 @@ from config import (
 from .util import (
     abbreviate_team_name,
     filter_league_fixtures,
+    footy_request_limiter,
+    gather_limited,
     get_current_day,
     get_season_year,
 )
@@ -34,20 +36,34 @@ async def footy_today_fixtures_odds(room: str, username: str) -> Optional[str]:
     :returns: Optional[str]
     """
     try:
-        i = 0
         today_fixtures_odds = "\n\n\n"
         tz_name = await get_preferred_timezone(room, username)
-        for league_name, league_id in FOOTY_LEAGUES.items():
-            league_fixtures = await fetch_today_fixtures_by_league(league_id, room, tz_name)
-            if league_fixtures:
-                league_fixture_odds = await fetch_today_fixture_odds_by_league(league_id, room, tz_name)
-                if league_fixture_odds is not None and i < 5:
-                    fixture_odds = parse_fixture_odds(league_name, league_fixtures, league_fixture_odds, room, username)
-                    if fixture_odds:
-                        if i > 0:
-                            today_fixtures_odds += "---------------\n\n"
-                        today_fixtures_odds += f"{fixture_odds}\n"
-                i += 1
+        limiter = footy_request_limiter()
+        # Every league's fixtures in one concurrent wave. Only the first five leagues with fixtures
+        # are ever shown, so odds are fetched for just those, in a second wave (the sequential loop
+        # used to fetch odds for every league with fixtures, then discard all but five).
+        leagues = list(FOOTY_LEAGUES.items())
+        fixtures_by_league = await gather_limited(
+            limiter, (fetch_today_fixtures_by_league(league_id, room, tz_name) for _, league_id in leagues)
+        )
+        shown_leagues = [
+            (league_name, league_id, league_fixtures)
+            for (league_name, league_id), league_fixtures in zip(leagues, fixtures_by_league)
+            if league_fixtures
+        ][:5]
+        odds_by_league = await gather_limited(
+            limiter,
+            (fetch_today_fixture_odds_by_league(league_id, room, tz_name) for _, league_id, _ in shown_leagues),
+        )
+        for i, ((league_name, _, league_fixtures), league_fixture_odds) in enumerate(
+            zip(shown_leagues, odds_by_league)
+        ):
+            if league_fixture_odds is not None:
+                fixture_odds = parse_fixture_odds(league_name, league_fixtures, league_fixture_odds, room, username)
+                if fixture_odds:
+                    if i > 0:
+                        today_fixtures_odds += "---------------\n\n"
+                    today_fixtures_odds += f"{fixture_odds}\n"
         if today_fixtures_odds != "\n\n\n":
             return today_fixtures_odds
         return emojize(

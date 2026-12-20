@@ -238,11 +238,24 @@ class BaseLLMClient:
         :returns str: The persona and its web search rules, plus the link-reading rules when a link
             was handed over.
         """
-        mode = self.active_mode(room_name) if room_name else None
-        prompt = (self._mode_prompts[mode] if mode else self.base_prompt) + self.search_prompt()
+        prompt = self.persona_prompt(room_name)
         if fetch_hosts:
             return prompt + self.link_prompt
         return prompt
+
+    def persona_prompt(self, room_name: Optional[str] = None) -> str:
+        """
+        The room's persona plus the web search rules: the part of the system prompt every request shares.
+
+        Kept separate from the per-request additions (link & vision rules) so a provider which caches
+        prompt prefixes can cache this part on its own.
+
+        :param Optional[str] room_name: Room the prompt was sent from, picking its active persona.
+
+        :returns str: The persona and its web search rules.
+        """
+        mode = self.active_mode(room_name) if room_name else None
+        return (self._mode_prompts[mode] if mode else self.base_prompt) + self.search_prompt()
 
     def search_prompt(self) -> str:
         """

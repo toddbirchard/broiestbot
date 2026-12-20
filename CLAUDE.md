@@ -63,7 +63,7 @@ Two traps when deciding whether something is safe to await:
 - Catch `aiohttp.ClientError` (and `ClientResponseError` before it, when the status matters) where `requests.exceptions.HTTPError` used to be caught.
 
 `database/__init__.py` exposes both engines to match:
-- `async_session` (aiomysql) — for `await`ed DB access on the event loop; used by `bot.py`'s command/phrase lookups and by any async handler (`footy/util.py`, `weather.py`).
+- `async_session` (aiomysql) — for `await`ed DB access on the event loop; used by the trigger cache's reloads, per-message persistence, and any async handler (`footy/util.py`, `weather.py`).
 - `Session` (pymysql) — for the synchronous handlers running inside `to_thread` (e.g. `polls/`).
 
 The async engine pools its connections (`DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` /
@@ -72,6 +72,27 @@ and an unpooled query pays a fresh TCP + TLS handshake each time — measured at
 ~111ms pooled. An aiomysql connection belongs to the event loop which opened it, so the engine
 falls back to `NullPool` under pytest, where each test drives its own `asyncio.run(...)`;
 `asgi.py` disposes the pool via `close_db()` on lifespan shutdown.
+
+### Per-Message Hot Path
+
+Every chat message runs through `on_message`, so the work it does per message is kept minimal:
+
+- **Commands & phrases are served from memory.** `broiestbot/data/triggers.py:trigger_cache` loads both
+  tables whole (warmed in `asgi.py` at startup) and reloads them once `TRIGGER_CACHE_TTL` (60s) has
+  passed, so a row added or edited in the DB takes up to a minute to apply. A failed reload keeps
+  serving the last snapshot and retries after `TRIGGER_CACHE_RETRY_DELAY`. Lookups are folded with
+  `collation_key` to match the DB's case- & accent-insensitive collation, which the old `WHERE` relied
+  on (`!EPLTABLE` hits `epltable`). `bot.py`'s `_db_fetch_command` / `_db_fetch_phrase` keep their
+  names as thin wrappers, so tests can still patch them.
+- **Persistence runs alongside routing, not ahead of it.** `on_message` starts `_persist_message`
+  (user metadata + chat log, concurrently) as a task, routes the message, then awaits the writes before
+  returning — a reply never waits on them, but a message's task still ends only once they're done.
+  Failures are logged, never raised into routing.
+- **Known users are remembered.** `persist_user_data` keeps an LRU of `(username, room, IP)` keys
+  (`KNOWN_USERS_CACHE_SIZE`) already saved, plus a set of keys in flight, so each person costs one
+  existence query (and at most one paid geo-IP lookup) per process. Anons are saved under a timestamped
+  name which never matches a stored row, so before this every anon message geolocated & inserted anew.
+  `tests/conftest.py` clears both in-process caches after each DB test.
 
 ### Package Layout
 
@@ -88,7 +109,7 @@ Tests live beside the code they cover (`broiestbot/commands/<domain>/tests/`), w
 
 ### Adding a New Command
 
-1. Add a row to the `commands` DB table with a unique `command`, a `type` string, and an optional `response` value.
+1. Add a row to the `commands` DB table with a unique `command`, a `type` string, and an optional `response` value. The running bot picks it up within `TRIGGER_CACHE_TTL` (60s); no restart needed.
 2. Implement the handler in the relevant `broiestbot/commands/<domain>` module: `async def` using `get_http_session()` if it calls an HTTP API, otherwise a plain `def`.
 3. Export it from `broiestbot/commands/__init__.py`.
 4. Add an `elif cmd_type == "<your_type>"` branch in `Bot.create_message` (`broiestbot/bot.py`) — `await` an async handler, or `await asyncio.to_thread(...)` a blocking one.
@@ -121,6 +142,14 @@ The call goes through `client.beta.messages.create` because it opts into server-
 
 - Reply text must be selected by block type (`block.type == "text"`) — `content[0]` may be a thinking or `fallback` block.
 - If the whole chain still declines, `generate_response` raises `LLMRefusalError` and `generate_llm_response` returns an in-persona brush-off rather than staying silent.
+
+Prompts are cached. `system` is sent as text blocks: the room's persona plus the search rules
+(`BaseLLMClient.persona_prompt`, ~1.2k tokens, over Opus 5's 512-token minimum) carries an explicit
+`cache_control` breakpoint, and the link & vision rules ride in later blocks so they never disturb that
+prefix. The top-level `cache_control` (automatic caching) adds a second breakpoint on the last block,
+which mostly pays off on `pause_turn` resumes; the sliding chat history means it rarely hits across
+prompts. Cache reads bill at 0.1x input, writes at 1.25x, entries live 5 minutes — so it saves money
+when `@bro` prompts come in bursts. `_log_cache_usage` logs read/written/uncached tokens at DEBUG.
 
 #### ChatGPT specifics (`LLM_TYPE=chatgpt`)
 
@@ -370,6 +399,28 @@ In a room where the bot is a plain user:
 - A missing IP is expected rather than anomalous, so `_log_message` logs it at INFO instead of WARNING.
 
 `Bot.on_inited`, `on_mod_added` and `on_mod_remove` log the bot's level per room on join and whenever it changes, so degraded rooms are visible in the logs rather than silent.
+
+### Footy Request Fan-Out
+
+The multi-league footy commands (`livefixtures`, `footystats`, `liveodds`, `footypredicts`, `footyxi`)
+fetch every league concurrently, then every fixture's details (events / stats / odds / lineups) in a
+second wave, through `footy/util.py:gather_limited`. Each invocation builds one semaphore with
+`footy_request_limiter()` (`FOOTY_MAX_CONCURRENT_REQUESTS`, default 6) and shares it across both waves,
+so a command never has more than that many API-Football requests in flight. Wrap only leaf requests in
+it — a coroutine which itself waits on the same semaphore can deadlock.
+
+The cap bounds requests *in flight*, not requests *per second*, and API-Football enforces both a
+per-minute and a per-second limit (5/s on Pro). Six in flight at ~200ms each is ~30/s, so the
+limiter is a `FootyRequestLimiter`: a semaphore whose every acquire also waits for a slot from
+`wait_for_footy_request_slot`, which spaces request starts `1 / FOOTY_MAX_REQUESTS_PER_SECOND`
+apart **process-wide**, so two commands at once share one budget. Without it, the first concurrent
+`!liveodds` got most requests refused and replied "No live odds available" mid-matchday.
+`fetch_footy_response` reads a reply and treats a refusal as a failure, never as an empty list: a
+RapidAPI 429 or API-Sports' 200-with-`errors.rateLimit` is retried once after
+`FOOTY_RATE_LIMIT_RETRY_DELAY`, and any other `errors` payload returns `None` with a log line. The
+footy tests' conftest turns pacing off; `test_rate_limit.py` turns it back on to test it. Leagues are still shown in
+config order and capped as before (first six with results, etc.), whichever request finishes first.
+`footystats` reads each fixture's score off the live fixtures payload rather than re-fetching it.
 
 ### Active Rooms / Leagues
 
