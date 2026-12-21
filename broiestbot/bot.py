@@ -132,9 +132,14 @@ async def _db_fetch_phrase(chat_message: str) -> Optional[CachedPhrase]:
 class Bot(chatango.Client):
     """Chatango bot."""
 
-    def __init__(self, username: str = "", password: str = "", rooms: list = []):
-        super().__init__(username=username, password=password, rooms=rooms)
+    def __init__(self, username: str = "", password: str = "", rooms: Optional[list] = None):
+        super().__init__(username=username, password=password, rooms=rooms or [])
         self.bot_username = username
+        self.ready_rooms: set[str] = set()
+
+    async def on_disconnect(self, room: Room) -> None:
+        """Await a fresh handshake before reporting a reconnected room as ready."""
+        self.ready_rooms.discard(room.name)
 
     async def on_started(self):
         """Initialize bot font and color settings across all connected rooms."""
@@ -157,6 +162,7 @@ class Bot(chatango.Client):
 
         :returns: None
         """
+        self.ready_rooms.add(room.name)
         level = bot_privilege_level(room)
         if level >= PrivilegeLevel.MODERATOR:
             LOGGER.success(f"Joined room `{room.name}` as {level.name.lower()}; moderation enabled.")

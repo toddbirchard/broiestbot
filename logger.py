@@ -3,13 +3,25 @@
 import json
 import re
 from datetime import datetime
+from queue import Full, Queue
+from threading import Thread
+from time import monotonic
 from sys import stdout
 from typing import TYPE_CHECKING, Optional
 
 from loguru import logger
 
-from clients import sms
-from config import BASE_DIR, ENVIRONMENT, TWILIO_BRO_PHONE_NUMBER, TWILIO_SENDER_PHONE
+from config import (
+    BASE_DIR,
+    ENVIRONMENT,
+    SMS_ALERT_COOLDOWN,
+    SMS_ALERT_QUEUE_SIZE,
+    TWILIO_ACCOUNT_SID,
+    TWILIO_AUTH_TOKEN,
+    TWILIO_BRO_PHONE_NUMBER,
+    TWILIO_SENDER_PHONE,
+    KLIPY_API_KEY,
+)
 
 if TYPE_CHECKING:
     from loguru import Logger
@@ -41,11 +53,10 @@ def json_formatter(record: dict) -> str:
     }
     if log["level"] in ("ERROR", "CRITICAL"):
         serialized = serialize_error(log)
-        sms_error_handler(log)
     else:
         serialized = serialize_chat_message(log)
     record["extra"]["serialized"] = serialized
-    return "{extra[serialized]},\n"
+    return "{extra[serialized]}\n"
 
 
 def serialize_chat_message(log: dict) -> str:
@@ -122,22 +133,53 @@ def construct_json_from_corrupted_log(log: str) -> dict:
     }
 
 
-def sms_error_handler(log: dict) -> None:
-    """
-    Trigger error log SMS notification.
-
-    :param dict log: Log object containing log metadata & message.
-
-    :returns: None
-    """
-    try:
-        sms.messages.create(
-            body=f'BROBOT ERROR: {log["time"]} | {log["message"]}',
-            from_=TWILIO_SENDER_PHONE,
-            to=TWILIO_BRO_PHONE_NUMBER,
+def _redact(record: dict) -> None:
+    """Sanitize credentials before any log sink sees the record."""
+    message = record["message"]
+    if KLIPY_API_KEY:
+        message = message.replace(KLIPY_API_KEY, "[redacted]")
+    if "?" in message:
+        message = re.sub(
+            r"(?i)([?&](?:api_?key|access_key|access_token|client_secret|token)=)[^&\s'\"]+", r"\1[redacted]", message
         )
-    except Exception as e:
-        logger.bind(sms_notification=False).warning(f"Failed to send SMS notification for error log: {e}")
+    record["message"] = message
+
+
+def _alert_sink():
+    """Keep Twilio off the caller thread. Only send the error location, never request data."""
+    from twilio.http.http_client import TwilioHttpClient
+    from twilio.rest import Client
+
+    pending = Queue(maxsize=SMS_ALERT_QUEUE_SIZE)
+    sms = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, http_client=TwilioHttpClient(timeout=5))
+
+    def deliver():
+        while True:
+            body = pending.get()
+            try:
+                sms.messages.create(body=body, from_=TWILIO_SENDER_PHONE, to=TWILIO_BRO_PHONE_NUMBER)
+            except Exception as exc:
+                logger.warning(f"SMS alert failed ({type(exc).__name__})")
+            finally:
+                pending.task_done()
+
+    Thread(target=deliver, daemon=True, name="sms-alerts").start()
+    # Loguru serializes calls to each sink. Each call site gets its own cooldown.
+    last_sent = {}
+
+    def enqueue(message):
+        record = message.record
+        source = f"{record['name']}.{record['function']}:{record['line']}"
+        now = monotonic()
+        if source in last_sent and now - last_sent[source] < SMS_ALERT_COOLDOWN:
+            return
+        try:
+            pending.put_nowait(f"BROBOT {record['level'].name} at {source} ({record['time']:%H:%M:%S})")
+        except Full:
+            return
+        last_sent[source] = now
+
+    return enqueue
 
 
 def log_formatter(record: dict) -> str:
@@ -166,8 +208,11 @@ def log_formatter(record: dict) -> str:
 def create_logger():
     """Configure custom logger."""
     logger.remove()
+    logger.configure(patcher=_redact)
     logger.add(stdout, colorize=True, catch=True, format=log_formatter, level="TRACE")
     if ENVIRONMENT == "production":
+        if all((TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_SENDER_PHONE, TWILIO_BRO_PHONE_NUMBER)):
+            logger.add(_alert_sink(), level="ERROR", format="{message}", diagnose=False)
         # Human-readable info logs
         logger.add(
             "/var/log/broiestbot/info.log",

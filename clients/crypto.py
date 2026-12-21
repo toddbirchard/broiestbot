@@ -3,8 +3,6 @@
 from datetime import datetime
 from typing import Optional, Union, cast
 
-import chart_studio
-import chart_studio.plotly as py
 import pandas as pd
 import plotly.graph_objects as go
 from aiohttp import ClientError
@@ -12,9 +10,6 @@ from emoji import emojize
 from http_client import get_http_session, request_timeout
 
 from config import PLOTLY_API_KEY, PLOTLY_USERNAME
-
-# Plotly
-chart_studio.tools.set_credentials_file(username=PLOTLY_USERNAME, api_key=PLOTLY_API_KEY)
 
 
 class CryptoChartHandler:
@@ -194,6 +189,10 @@ class CryptoChartHandler:
                         paper_bgcolor="rgb(23, 27, 31)",
                     ),
                 )
+                import chart_studio.plotly as py
+                import chart_studio.tools
+
+                chart_studio.tools.set_credentials_file(username=PLOTLY_USERNAME, api_key=PLOTLY_API_KEY)
                 chart = py.plot(
                     fig,
                     filename=f"{symbol}_{datetime.now()}",

@@ -1,36 +1,53 @@
 """Shared fixtures for broiestbot tests."""
 
-import asyncio
+import re
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import create_engine, delete
 
 from broiestbot.data.triggers import trigger_cache
 from broiestbot.data.users import _known_users
-from database import Session, async_session
-from database.models import Chat, ChatangoUser
+from config import DATABASE_ARGS
+from database import Session, engine, async_engine
+from database.models import Base, Chat, ChatangoUser, Command, Phrase
 
 TEST_USERNAME_PREFIX = "__pytest__"
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+@pytest.fixture(scope="session", autouse=True)
+def disposable_schema(request):
+    """Only drop a UUID schema this fixture successfully created."""
+    if not request.config.getoption("--mysql"):
+        pytest.skip("Requires --mysql")
+    name = engine.url.database
+    if not re.fullmatch(r"broiestbot_test_[a-f0-9]{32}", name or "") or async_engine.url.database != name:
+        pytest.fail("Refusing to run outside the generated test schema")
+    admin = create_engine(engine.url.set(database=""), connect_args=DATABASE_ARGS, isolation_level="AUTOCOMMIT")
+    with admin.connect() as connection:
+        connection.exec_driver_sql(f"CREATE DATABASE {name} CHARACTER SET utf8mb4")
+    try:
+        Base.metadata.create_all(engine)
+        with Session.begin() as db:
+            db.add_all([Command(command=":@", type="basic", response="ok"), Phrase(phrase="bro?", response="ok")])
+        yield
+    finally:
+        engine.dispose()
+        with admin.connect() as connection:
+            connection.exec_driver_sql(f"DROP DATABASE {name}")
+        admin.dispose()
 
 
 @pytest.fixture(autouse=True)
-def cleanup_test_rows():
-    """Remove any test rows written during a test, and forget them in the in-process caches."""
+def cleanup_test_rows(disposable_schema, monkeypatch):
+    """Reset only the current run's dedicated chat and user tables."""
+    monkeypatch.setattr("broiestbot.data.users.geo.lookup_user_by_ip", lambda ip: None)
     yield
     _known_users.clear()
     trigger_cache.invalidate()
-    with Session() as db:
-        db.execute(delete(Chat).where(Chat.username.like(f"{TEST_USERNAME_PREFIX}%")))
-        db.execute(delete(ChatangoUser).where(ChatangoUser.username.like(f"{TEST_USERNAME_PREFIX}%")))
-        db.commit()
+    with Session.begin() as db:
+        db.execute(delete(Chat))
+        db.execute(delete(ChatangoUser))
 
 
 @pytest.fixture

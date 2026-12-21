@@ -1,5 +1,6 @@
 """OpenAI-backed LLM client: the Responses API, plus `web_search` & vision on a link from chat."""
 
+from functools import cached_property
 from typing import ClassVar, List, Optional, Type
 
 from openai import APIError, AsyncOpenAI, BadRequestError, RateLimitError
@@ -36,8 +37,12 @@ class OpenAIClient(BaseLLMClient):
     def __init__(self):
         """Initialize the OpenAI client with API credentials"""
         super().__init__()
-        self.client = AsyncOpenAI(api_key=CHATGPT_API_KEY)
         self.model = CHATGPT_LLM_MODEL
+
+    @cached_property
+    def client(self) -> AsyncOpenAI:
+        """Defer credential validation until a prompt reaches this provider."""
+        return AsyncOpenAI(api_key=CHATGPT_API_KEY)
 
     async def generate_response(
         self,
@@ -209,4 +214,6 @@ class OpenAIClient(BaseLLMClient):
 
         :returns: None
         """
-        await self.client.close()
+        client = self.__dict__.get("client")
+        if client is not None:
+            await client.close()

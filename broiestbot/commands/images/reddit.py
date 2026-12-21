@@ -6,7 +6,7 @@ from emoji import emojize
 from logger import LOGGER
 from praw.exceptions import RedditAPIException
 
-from clients import reddit
+from clients import get_reddit
 
 
 def subreddit_image(subreddit: str) -> Optional[str]:
@@ -18,7 +18,7 @@ def subreddit_image(subreddit: str) -> Optional[str]:
     :returns: str
     """
     try:
-        images = [post for post in reddit.subreddit(subreddit).new(limit=10)]
+        images = [post for post in get_reddit().subreddit(subreddit).new(limit=10)]
         if images:
             return cast(Optional[str], images[0].url)
     except RedditAPIException as e:

@@ -1,8 +1,7 @@
 """
 Integration tests for database persistence and query operations.
 
-These tests hit the real database. They use a TEST_USERNAME_PREFIX prefix so
-conftest.cleanup_test_rows can delete them after every test.
+Run with --mysql to create a unique schema on the explicitly selected test server.
 """
 
 import asyncio

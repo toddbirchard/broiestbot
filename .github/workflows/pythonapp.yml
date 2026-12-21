@@ -44,8 +44,8 @@ jobs:
         mkdir -p creds
         openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null \
           -out creds/ca-certificate.crt -days 1 -subj '/CN=ci'
-        # tests/ is excluded: its autouse cleanup fixture opens a real MySQL session.
-        pytest broiestbot -q
+        # The disposable MySQL suite runs separately with --mysql.
+        python -m pytest broiestbot clients -q
     - name: Lint with flake8
       run: |
         # stop the build if there are Python syntax errors or undefined names

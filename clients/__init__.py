@@ -1,5 +1,7 @@
 """Clients & SDKs for interacting with third-party services."""
 
+from functools import lru_cache
+
 import lyricsgenius
 import praw
 import wikipediaapi
@@ -12,7 +14,9 @@ from config import (
     ALPHA_VANTAGE_API_KEY,
     ALPHA_VANTAGE_CHART_BASE_URL,
     ALPHA_VANTAGE_PRICE_BASE_URL,
+    GENIUS_ACCESS_TOKEN,
     GOOGLE_BUCKET_NAME,
+    REDIS_DB,
     GOOGLE_BUCKET_URL,
     IEX_API_BASE_URL,
     IEX_API_TOKEN,
@@ -67,24 +71,42 @@ sms = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
 # IMDB Client
 ia = Cinemagoer()
 
+
 # Reddit API Python SDK
-reddit = praw.Reddit(
-    client_id=REDDIT_CLIENT_ID,
-    client_secret=REDDIT_CLIENT_SECRET,
-    username=REDDIT_USERNAME,
-    password=REDDIT_PASSWORD,
-    user_agent="bot",
-)
+@lru_cache(maxsize=1)
+def get_reddit() -> praw.Reddit:
+    """Initialize Reddit on the worker that first needs it."""
+    return praw.Reddit(
+        client_id=REDDIT_CLIENT_ID,
+        client_secret=REDDIT_CLIENT_SECRET,
+        username=REDDIT_USERNAME,
+        password=REDDIT_PASSWORD,
+        user_agent="bot",
+    )
+
 
 # IP Data Client
 geo = GeoIP(IP_DATA_KEY)
 
+
 # Rap Genius
-genius = lyricsgenius.Genius()
-genius.remove_section_headers = True
+@lru_cache(maxsize=1)
+def get_genius() -> lyricsgenius.Genius:
+    """Allow the rest of the bot to run without a Genius token."""
+    genius = lyricsgenius.Genius(GENIUS_ACCESS_TOKEN)
+    genius.remove_section_headers = True
+    return genius
+
 
 # Redis
-r = Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True, password=REDIS_PASSWORD)
+r = Redis(
+    host=REDIS_HOST,
+    username=REDIS_USERNAME or None,
+    db=REDIS_DB,
+    port=REDIS_PORT,
+    decode_responses=True,
+    password=REDIS_PASSWORD,
+)
 redis_scheduler = Scheduler(connection=r)
 
 # Playstation

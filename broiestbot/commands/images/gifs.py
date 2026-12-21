@@ -75,12 +75,12 @@ async def klipy_image_search(query: str) -> Optional[str]:
             if image is not None:
                 return cast(Optional[str], image)
     except ClientResponseError as e:
-        LOGGER.error(f"Klipy failed to fetch `{query}`: {e}")
+        LOGGER.error(f"Klipy search failed with HTTP {e.status}")
         return emojize(":warning: yoooo gif API is down rn lmao :warning:", language="en")
     except (ClientError, ValueError) as e:
-        LOGGER.error(f"Error while fetching Klipy `{query}`: {e}")
+        LOGGER.error(f"Klipy search failed ({type(e).__name__})")
         return emojize(":warning: holy sht u broke the bot im telling bro :warning:", language="en")
     except Exception as e:
-        LOGGER.error(f"Klipy unexpected error for `{query}`: {e}")
+        LOGGER.error(f"Unexpected Klipy error ({type(e).__name__})")
         return emojize(":warning: AAAAAA I'M BROKEN WHAT DID YOU DO :warning:", language="en")
     return None

@@ -146,3 +146,6 @@ idea
 # LLM temporary files
 .claude/
 
+
+broiestbot.pid
+broiestbot.sock

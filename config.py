@@ -23,6 +23,16 @@ def getenv_list(key: str) -> list[str]:
     return [item.strip() for item in getenv(key, "").split(",") if item.strip()]
 
 
+def getenv_bool(key: str) -> bool:
+    """Treat absent flags as disabled and reject ambiguous configuration."""
+    value = getenv(key, "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"Invalid boolean setting for {key}")
+
+
 # General
 # -------------------------------------------------
 ENVIRONMENT = getenv("ENVIRONMENT")
@@ -34,6 +44,7 @@ HTTP_REQUEST_TIMEOUT = 40
 # -------------------------------------------------
 CHATANGO_BOT_USERNAME = "broiestbot"
 CHATANGO_BOT_NICKNAME = "bro"
+BOT_RESTART_DELAY = 5
 
 # Matches an `@` mention of the bot by either its username or nickname, case-insensitively.
 # Names are ordered longest-first so the full username wins over the nickname it starts with,
@@ -161,7 +172,7 @@ REDIS_HOST = getenv("REDIS_HOST", "")
 REDIS_USERNAME = getenv("REDIS_USERNAME")
 REDIS_PASSWORD = getenv("REDIS_PASSWORD")
 REDIS_PORT = int(getenv("REDIS_PORT", "6379"))
-REDIS_DB = getenv("REDIS_DB")
+REDIS_DB = int(getenv("REDIS_DB") or 0)
 
 # Change-or-stay polls
 # -------------------------------------------------
@@ -173,8 +184,8 @@ CHANGE_POLL_EXPIRY_GRACE = 30
 
 # Action Log
 # -------------------------------------------------
-PERSIST_USER_DATA = getenv("PERSIST_USER_DATA")
-PERSIST_CHAT_DATA = getenv("PERSIST_CHAT_DATA")
+PERSIST_USER_DATA = getenv_bool("PERSIST_USER_DATA")
+PERSIST_CHAT_DATA = getenv_bool("PERSIST_CHAT_DATA")
 
 # Google Cloud
 # -------------------------------------------------
@@ -252,6 +263,8 @@ TWILIO_PIZZA_PHONE_NUMBER = getenv("TWILIO_PIZZA_PHONE_NUMBER")
 TWILIO_HURTS_PHONE_NUMBER = getenv("TWILIO_HURTS_PHONE_NUMBER")
 TWILIO_MRSACLEE_PHONE_NUMBER = getenv("TWILIO_MRSACLEE_PHONE_NUMBER")
 TWILIO_PANDUH_PHONE_NUMBER = getenv("TWILIO_PANDUH_PHONE_NUMBER")
+SMS_ALERT_COOLDOWN = 60
+SMS_ALERT_QUEUE_SIZE = 20
 TWILIO_AUTH_TOKEN = getenv("TWILIO_AUTH_TOKEN")
 TWILIO_ACCOUNT_SID = getenv("TWILIO_ACCOUNT_SID")
 TWILIO_PHONE_NUMBERS = {
@@ -268,7 +281,7 @@ TWILIO_PHONE_NUMBERS = {
 REDDIT_CLIENT_ID = getenv("REDDIT_CLIENT_ID")
 REDDIT_CLIENT_SECRET = getenv("REDDIT_CLIENT_SECRET")
 REDDIT_USERNAME = getenv("REDDIT_USERNAME")
-REDDIT_PASSWORD = getenv("REDDIT_CLIENT_SECRET")
+REDDIT_PASSWORD = getenv("REDDIT_PASSWORD")
 
 # Rapid API
 # -------------------------------------------------
@@ -292,7 +305,7 @@ COVID_API_ENDPOINT = "https://covid-19-data.p.rapidapi.com/country/code"
 # Lyrics Genius API
 # -------------------------------------------------
 GENIUS_KEY_ID = getenv("GENIUS_KEY_ID")
-GENIUS_ACCESS_TOKEN = getenv("GENIUS_KEY_SECRET")
+GENIUS_ACCESS_TOKEN = getenv("GENIUS_ACCESS_TOKEN")
 
 # Youtube
 # -------------------------------------------------
