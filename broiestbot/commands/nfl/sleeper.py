@@ -29,7 +29,7 @@ def _format_score(matchup: dict, roster_names: dict[int, str]) -> str:
     if points is None:
         points = matchup.get("points")
     score = f"{points:.2f}" if points is not None else "score unavailable"
-    return f"<b>{name}</b> {score}"
+    return f"{name} <b>{score}</b>"
 
 
 async def fetch_sleeper_matchups(username: str) -> str:
@@ -76,7 +76,7 @@ async def fetch_sleeper_matchups(username: str) -> str:
             else:
                 groups[matchup_id].append(matchup)
 
-        lines = [f"<b>Sleeper Week {week} scoreboard</b>"]
+        lines = [f"\n\n🏈 <b>Sleeper Week {week} scoreboard</b> 🏈\n"]
         for matchup_id in sorted(groups):
             teams = sorted(groups[matchup_id], key=lambda team: team["roster_id"])
             if len(teams) == 2 and teams[0]["roster_id"] != teams[1]["roster_id"]:
