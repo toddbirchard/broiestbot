@@ -206,3 +206,30 @@ def test_one_commands_leagues_and_fixtures_share_the_cap():
 
     assert len(tracker.calls) == 8 + 24
     assert tracker.peak == 4
+
+
+def test_upcoming_skips_hidden_leagues():
+    from broiestbot.commands.footy import upcoming
+
+    with (
+        patch.object(upcoming, "FOOTY_LEAGUES", {str(i): i for i in range(13)}),
+        patch.object(upcoming, "get_preferred_timezone", AsyncMock(return_value="UTC")),
+        patch.object(upcoming, "footy_upcoming_fixtures_per_league", AsyncMock(return_value="match")) as fetch,
+    ):
+        result = asyncio.run(upcoming.footy_upcoming_fixtures("room", "user"))
+    assert result.count("match") == fetch.await_count == 10
+
+
+def test_aafk_queries_by_team_and_renders_live_score():
+    from broiestbot.commands.footy import teams
+    from tests.aiohttp_mocks import FakeResponse, patch_http_session
+
+    with (
+        patch.object(teams, "get_preferred_timezone", AsyncMock(return_value="UTC")) as tz,
+        patch_http_session(teams.__name__, FakeResponse(json_data={"response": [live_fixture(1)]})) as session,
+    ):
+        reply = asyncio.run(teams.fetch_aafk_fixture_data("room", "user"))
+        assert "Home1 1–0 Away1" in reply
+        tz.assert_awaited_once()
+        assert len(session.return_value.calls) == 1
+        assert session.return_value.calls[0][2]["params"]["team"] == teams.AALESUND_TEAM_ID

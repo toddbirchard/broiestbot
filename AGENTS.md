@@ -14,9 +14,10 @@ make run        # Run via uvicorn (binds to a UNIX socket)
 make kill       # Kill the running bot process
 make lint       # flake8 (errors + undefined names only: E9,F63,F7,F82)
 make format     # isort + black
-make test       # pytest with coverage, opens HTML report
+make test       # Run unit tests with HTML coverage
+make integration # Disposable MySQL tests using TEST_MYSQL_URI
 make update     # poetry update + regenerate requirements.txt
-make clean      # Remove caches, logs, .venv, poetry.lock
+make clean      # Remove caches, logs and .venv
 ```
 
 Run a single test file:
@@ -24,7 +25,7 @@ Run a single test file:
 .venv/bin/python -m pytest broiestbot/commands/footy/tests/test_liveodds.py -v
 ```
 
-The bot is not a web server — uvicorn is used purely as a process manager. `asgi.py` is the sole entrypoint: it starts the bot from the ASGI **lifespan** startup event (`init_db()`, then `Bot.run(forever=True)` as a background task) and serves a trivial health response on HTTP.
+The bot is not a web server — uvicorn is used purely as a process manager. `asgi.py` is the sole entrypoint: it starts the bot from the ASGI **lifespan** startup event (`init_db()`, then `Bot.run(forever=True)` as a background task) and serves readiness on HTTP and supervisor liveness at /live.
 
 ## Architecture
 
@@ -36,20 +37,20 @@ The bot is not a web server — uvicorn is used purely as a process manager. `as
    - `!<cmd>` → `_process_command` → DB lookup → `create_message` → `room.send_message()`
    - `!!<query>` → skip the DB, go straight to the image-search fallback
    - YouTube/X/Wikipedia URLs → auto-generate link previews
-   - `@bro` → LLM response via Anthropic Codex
+   - `@bro` → LLM response via the provider selected by `LLM_TYPE`
    - Everything else → `_process_phrase` → DB phrase match
 3. `create_message` is a large **async** `if/elif` dispatch on `cmd_type` (the `type` column of the `commands` table), calling the appropriate function from `broiestbot/commands/`.
 
 ### Sync/Async Boundary
 
-Handlers which talk to an HTTP API are **coroutines** built on `aiohttp`, and `create_message` awaits them directly. The LLM handler is likewise a coroutine, built on the Anthropic SDK's `AsyncAnthropic` client. Handlers still backed by a blocking third-party SDK (GCS, Twilio, IMDb, PSN, Genius, `praw`, `wikipediaapi`, `youtube_search`, `pandas.read_html`) stay synchronous and are dispatched with `asyncio.to_thread(...)` so they never block the event loop.
+Handlers which talk to an HTTP API are **coroutines** built on `aiohttp`, and `create_message` awaits them directly. The LLM handler is likewise a coroutine, using the selected provider’s async SDK. Handlers still backed by a blocking third-party SDK (GCS, Twilio, IMDb, PSN, Genius, `praw`, `wikipediaapi`, `youtube_search`, `pandas.read_html`) stay synchronous and are dispatched with `asyncio.to_thread(...)` so they never block the event loop.
 
 - **`http_client.py`** owns the process-wide `aiohttp.ClientSession`. Call `get_http_session()` inside a handler rather than creating a session per request; `asgi.py` closes it on lifespan shutdown. Pass `request_timeout(n)` per request only when overriding the session-wide `HTTP_REQUEST_TIMEOUT`.
 - Decode bodies with `await resp.json(content_type=None)` — several of these APIs serve JSON under the wrong content type.
 - Catch `aiohttp.ClientError` (and `ClientResponseError` before it, when the status matters) where `requests.exceptions.HTTPError` used to be caught.
 
 `database/__init__.py` exposes both engines to match:
-- `async_session` (aiomysql, `NullPool`) — for `await`ed DB access on the event loop; used by the in-memory trigger cache's reloads (`broiestbot/data/triggers.py`), per-message persistence, and any async handler (`footy/util.py`, `weather.py`).
+- `async_session` (aiomysql, pooled in production and `NullPool` under pytest) — for `await`ed DB access on the event loop; used by the in-memory trigger cache's reloads (`broiestbot/data/triggers.py`), per-message persistence, and any async handler (`footy/util.py`, `weather.py`).
 - `Session` (pymysql) — for the synchronous handlers running inside `to_thread` (e.g. `polls/`).
 
 ### Package Layout
@@ -58,7 +59,7 @@ Handlers which talk to an HTTP API are **coroutines** built on `aiohttp`, and `c
 - **`broiestbot/commands/`** — One module or package per domain (`footy/`, `f1/`, `nba/`, `nfl/`, `mlb/`, `sumo/`, `odds/`, `polls/`, `images/`, plus flat modules like `llm.py`, `weather.py`, `movies.py`). All public command functions are re-exported through `broiestbot/commands/__init__.py`.
 - **`broiestbot/data/`** — Persists chat logs and user geo/IP data to the DB after every message.
 - **`broiestbot/moderation/`** — Ban/mute logic for blacklisted users, anon accounts, IPs, and specific phrases. Every entry point is gated on `privileges.py:bot_is_moderator(room)` — see "Room Privileges" below.
-- **`clients/__init__.py`** — Instantiates all third-party SDK clients at import time (Redis, Twilio, GCS, Wikipedia, IMDB, Reddit, Genius, PSN, Anthropic, Redgifs). Import from here rather than re-instantiating.
+- **`clients/__init__.py`** — Manages shared SDK clients and lazy factories (Redis, Twilio, GCS, Wikipedia, IMDB, Reddit, Genius, PSN, Anthropic, Redgifs). Import from here rather than re-instantiating.
 - **`database/models.py`** — ORM models: `Command`, `Phrase`, `Chat`, `ChatangoUser`, `Weather`, `PollResult`, `Sport`, `League`.
 - **`config.py`** — All configuration and constants loaded from `.env`. Includes hundreds of league/team IDs and API endpoints. Import constants from here; never hardcode them.
 - **`http_client.py`** — Shared `aiohttp` session (`get_http_session`, `request_timeout`, `close_http_session`) used by every HTTP-backed command.
@@ -76,7 +77,9 @@ Tests live beside the code they cover (`broiestbot/commands/<domain>/tests/`), w
 
 ### LLM Integration
 
-`@bro <message>` triggers `_respond_llm_prompt` → `generate_llm_response` → `clients/llm.py:LLMClient`, which awaits Codex via the Anthropic SDK's `AsyncAnthropic` client with a persona system prompt. Room history (`room.history`) is formatted into a structured `messages` list, and the markdown reply is converted to HTML before being sent. `asgi.py` closes the client on lifespan shutdown.
+`@bro <message>` triggers `_respond_llm_prompt` and `generate_llm_response`. The factory in `clients/llm/__init__.py` selects ChatGPT or Claude via `LLM_TYPE`. Both clients format structured history and convert replies to HTML. SDK initialization is deferred until first use. The ASGI shutdown handler closes the active client.
+
+ChatGPT uses the Responses API with web search. The following fallback and web fetch details apply to Claude.
 
 The call goes through `client.beta.messages.create` because it opts into server-side refusal fallbacks (`fallbacks="default"` plus the `SERVER_SIDE_FALLBACK_BETA` header): if Codex's safety classifiers decline the prompt, Anthropic re-runs it on a fallback model within the same request. Two consequences worth knowing:
 

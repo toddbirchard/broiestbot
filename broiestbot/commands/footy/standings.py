@@ -190,6 +190,8 @@ def apply_live_matches(standings: List[dict], live_matches: Dict[int, LiveMatch]
 
     :returns: List[TableRow]: in live rank order, each with its rank rewritten.
     """
+    if not any(row["team"]["id"] in live_matches for row in standings):
+        return [TableRow(row) for row in standings]
     adjusted = []
     for standing in standings:
         match = live_matches.get(standing["team"]["id"])

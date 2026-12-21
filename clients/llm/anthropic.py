@@ -1,5 +1,6 @@
 """Anthropic-backed LLM client: server-side fallbacks, `web_search`, `web_fetch`, vision & `pause_turn` resumption."""
 
+from functools import cached_property
 from typing import ClassVar, List, Optional, Type
 
 from anthropic import APIError, AsyncAnthropic, BadRequestError, RateLimitError
@@ -46,9 +47,13 @@ class AnthropicClient(BaseLLMClient):
     def __init__(self):
         """Initialize the Anthropic client with API credentials"""
         super().__init__()
-        self.client = AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
         self.model = ANTHROPIC_LLM_MODEL
         self.beta = "server-side-fallback-2026-07-01"
+
+    @cached_property
+    def client(self) -> AsyncAnthropic:
+        """Defer credential validation until a prompt reaches this provider."""
+        return AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
 
     async def generate_response(
         self,
@@ -290,4 +295,6 @@ class AnthropicClient(BaseLLMClient):
 
         :returns: None
         """
-        await self.client.close()
+        client = self.__dict__.get("client")
+        if client is not None:
+            await client.close()

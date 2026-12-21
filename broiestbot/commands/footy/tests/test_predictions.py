@@ -53,9 +53,9 @@ PAST = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelt
 
 @pytest.fixture(autouse=True)
 def _clear_fixture_cache():
-    predictions._UPCOMING_CACHE = None
+    predictions._UPCOMING_CACHE.clear()
     yield
-    predictions._UPCOMING_CACHE = None
+    predictions._UPCOMING_CACHE.clear()
 
 
 # --- parsing & matching -----------------------------------------------------------------------
@@ -196,14 +196,15 @@ def test_fixture_list_is_cached_and_partial_failures_skipped():
     with patch.object(predictions, "_fetch_league_fixtures", fake_league):
         first = asyncio.run(predictions.fetch_predictable_fixtures())
         second = asyncio.run(predictions.fetch_predictable_fixtures())
-    assert first is second
-    assert len(first) == len(calls) - 1
+    assert len(second) == len(first) + 1
+    assert calls[-1] == calls[0]
+    assert len(calls) == len(second) + 1
 
 
 def test_fixture_list_none_when_every_league_fails():
     with patch.object(predictions, "_fetch_league_fixtures", AsyncMock(return_value=None)):
         assert asyncio.run(predictions.fetch_predictable_fixtures()) is None
-    assert predictions._UPCOMING_CACHE is None
+    assert not predictions._UPCOMING_CACHE
 
 
 # --- settlement -------------------------------------------------------------------------------
@@ -350,3 +351,69 @@ def test_my_predictions_lists_pending_and_settled():
     assert "Liverpool 2-1 Crystal Palace" in reply
     assert f"Arsenal 1-0 Tottenham → 2-0 (+{PREDICTION_RESULT_POINTS})" in reply
     assert "A 1-0 B → void" in reply
+
+
+def test_rate_limit_is_retried_and_never_cached_as_empty():
+    refused = FakeResponse(json_data={"response": [], "errors": {"rateLimit": "slow down"}})
+    empty = FakeResponse(json_data={"response": []})
+    with (
+        patch.object(predictions, "FOOTY_LEAGUES", {"EPL": 39}),
+        patch_http_session("broiestbot.commands.footy.upcoming", refused, refused, empty) as mock,
+    ):
+        assert asyncio.run(predictions.fetch_predictable_fixtures()) is None
+        assert asyncio.run(predictions.fetch_predictable_fixtures()) == []
+        assert asyncio.run(predictions.fetch_predictable_fixtures()) == []
+        assert len(mock.return_value.calls) == 3
+
+
+def test_concurrent_prediction_lookups_share_work():
+    async def run():
+        await asyncio.gather(*(predictions.fetch_predictable_fixtures() for _ in range(5)))
+        await asyncio.gather(*(predictions.settle_predictions() for _ in range(5)))
+
+    with (
+        patch.object(predictions, "FOOTY_LEAGUES", {"EPL": 39}),
+        patch.object(predictions, "_fetch_league_fixtures", AsyncMock(return_value=[])) as fetch,
+        patch.object(predictions, "_fetch_unsettled_predictions", AsyncMock(return_value=[])) as settle,
+    ):
+        asyncio.run(run())
+        fetch.assert_awaited_once()
+        settle.assert_awaited_once()
+
+
+def test_batch_updates_only_unsettled_rows():
+    from sqlalchemy import create_engine, select
+
+    from database.models import Prediction
+
+    table = Prediction.__table__
+    with create_engine("sqlite://").begin() as conn, patch.object(predictions, "async_session") as session:
+        table.create(conn)
+        conn.execute(
+            table.insert(),
+            [
+                dict(
+                    id=i,
+                    room="r",
+                    username="u",
+                    fixture_id=i,
+                    league_id=1,
+                    home_team="h",
+                    away_team="a",
+                    home_goals=0,
+                    away_goals=0,
+                    kickoff=PAST,
+                    points=None if i != 3 else 7,
+                )
+                for i in (1, 2, 3)
+            ],
+        )
+
+        async def execute(statement, rows):
+            conn.execute(statement, rows)
+
+        db = session.begin.return_value.__aenter__.return_value
+        db.execute = AsyncMock(side_effect=execute)
+        asyncio.run(predictions._save_settlements([predictions.Settlement(i, 1, False, (2, 0)) for i in (1, 2, 3)]))
+        db.execute.assert_awaited_once()
+        assert list(conn.scalars(select(table.c.points).order_by(table.c.id))) == [1, 1, 7]

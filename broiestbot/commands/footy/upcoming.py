@@ -1,7 +1,7 @@
 """Fetch scheduled fixtures across leagues."""
 
 from datetime import datetime, timedelta
-from typing import List, Optional, cast
+from typing import List, Optional
 
 from aiohttp import ClientError
 from emoji import emojize
@@ -18,7 +18,10 @@ from config import (
 from .util import (
     abbreviate_team_name,
     check_fixture_start_date,
+    fetch_footy_response,
     filter_league_fixtures,
+    footy_request_limiter,
+    gather_limited,
     get_preferred_time_format,
     get_season_year,
     league_is_team_filtered,
@@ -37,39 +40,31 @@ async def footy_upcoming_fixtures(room: str, username: str) -> str:
 
     :returns: str
     """
-    upcoming_fixtures = "\n\n\n"
-    tz_name = await get_preferred_timezone(room, username)
-    i = 0
-    for league_name, league_id in FOOTY_LEAGUES.items():
-        league_fixtures = await footy_upcoming_fixtures_per_league(league_name, league_id, room, username, tz_name)
-        if league_fixtures is not None and i < 10:
-            i += 1
-            upcoming_fixtures += emojize(f"<b>{league_name}</b>\n", language="en")
-            upcoming_fixtures += league_fixtures + "\n"
-    if upcoming_fixtures != "\n\n\n":
-        return upcoming_fixtures
-    return emojize(":warning: Couldn't find any upcoming fixtures :warning:", language="en")
+    return await _upcoming(room, username, 10)
 
 
 async def footy_all_upcoming_fixtures(room: str, username: str) -> str:
-    """
-    Fetch upcoming fixtures within 1 week for ALL leagues.
+    """Return every configured league in order."""
+    return await _upcoming(room, username, len(FOOTY_LEAGUES))
 
-    :param str room: Chatango room in which command was triggered.
-    :param str username: Name of user who triggered the command.
 
-    :returns: str
-    """
-    upcoming_fixtures = "\n\n\n"
+async def _upcoming(room: str, username: str, limit: int) -> str:
     tz_name = await get_preferred_timezone(room, username)
-    for league_name, league_id in FOOTY_LEAGUES.items():
-        league_fixtures = await footy_upcoming_fixtures_per_league(league_name, league_id, room, username, tz_name)
-        if league_fixtures is not None:
-            upcoming_fixtures += emojize(f"<b>{league_name}</b>\n", language="en")
-            upcoming_fixtures += league_fixtures + "\n"
-    if upcoming_fixtures != "\n\n\n":
-        return upcoming_fixtures
-    return emojize(":warning: Couldn't find upcoming fixtures for the next week :warning:", language="en")
+    leagues = list(FOOTY_LEAGUES.items())
+    limiter = footy_request_limiter()
+    lines = []
+    while leagues and len(lines) < limit:
+        take = limit - len(lines)
+        batch, leagues = leagues[:take], leagues[take:]
+        results = await gather_limited(
+            limiter, (footy_upcoming_fixtures_per_league(name, key, room, username, tz_name) for name, key in batch)
+        )
+        for (name, _), result in zip(batch, results):
+            if result:
+                lines.append(emojize(f"<b>{name}</b>\n", language="en") + result)
+    if lines:
+        return "\n\n\n" + "\n".join(lines) + "\n"
+    return emojize(":warning: Couldn't find any upcoming fixtures :warning:", language="en")
 
 
 async def footy_upcoming_fixtures_per_league(
@@ -178,10 +173,9 @@ async def fetch_upcoming_fixtures_by_league(params: dict) -> Optional[List[dict]
     """
     try:
         session = await get_http_session()
-        async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
-            if resp.status == 200:
-                fixtures = await resp.json(content_type=None)
-                return cast(Optional[List[dict]], fixtures.get("response"))
+        return await fetch_footy_response(
+            session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "upcoming fixtures"
+        )
     except ClientError as e:
         LOGGER.error(f"ClientError while fetching footy fixtures: {e}")
     except Exception as e:

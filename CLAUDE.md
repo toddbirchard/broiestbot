@@ -14,9 +14,10 @@ make run        # Run via uvicorn (binds to a UNIX socket)
 make kill       # Kill the running bot process
 make lint       # flake8 (errors + undefined names only: E9,F63,F7,F82)
 make format     # isort + black
-make test       # pytest with coverage, opens HTML report
+make test       # Run unit tests with HTML coverage
+make integration # Disposable MySQL tests using TEST_MYSQL_URI
 make update     # poetry update + regenerate requirements.txt
-make clean      # Remove caches, logs, .venv, poetry.lock
+make clean      # Remove caches, logs and .venv
 ```
 
 Run a single test file:
@@ -24,7 +25,7 @@ Run a single test file:
 .venv/bin/python -m pytest broiestbot/commands/footy/tests/test_liveodds.py -v
 ```
 
-The bot is not a web server — uvicorn is used purely as a process manager. `asgi.py` is the sole entrypoint: it starts the bot from the ASGI **lifespan** startup event (`init_db()`, then `Bot.run(forever=True)` as a background task) and serves a trivial health response on HTTP.
+The bot is not a web server — uvicorn is used purely as a process manager. `asgi.py` is the sole entrypoint: it starts the bot from the ASGI **lifespan** startup event (`init_db()`, then `Bot.run(forever=True)` as a background task) and serves readiness on HTTP and supervisor liveness at /live.
 
 ## Architecture
 
@@ -100,7 +101,7 @@ Every chat message runs through `on_message`, so the work it does per message is
 - **`broiestbot/commands/`** — One module or package per domain (`footy/`, `f1/`, `nba/`, `nfl/`, `mlb/`, `sumo/`, `odds/`, `polls/`, `images/`, plus flat modules like `llm.py`, `weather.py`, `movies.py`). All public command functions are re-exported through `broiestbot/commands/__init__.py`.
 - **`broiestbot/data/`** — Persists chat logs and user geo/IP data to the DB after every message.
 - **`broiestbot/moderation/`** — Ban/mute logic for blacklisted users, anon accounts, IPs, and specific phrases. Every entry point is gated on `privileges.py:bot_is_moderator(room)` — see "Room Privileges" below.
-- **`clients/__init__.py`** — Instantiates all third-party SDK clients at import time (Redis, Twilio, GCS, Wikipedia sync + async, IMDB, Reddit, Genius, PSN, and the LLM provider). Import from here rather than re-instantiating. The exception is redgifs: `redgifs.aio.API` opens an `aiohttp.ClientSession` in its constructor, so it needs a running loop and is built lazily by `commands/afterdark.py:get_redgifs_client` (which also caches its auth token) and closed on lifespan shutdown.
+- **`clients/__init__.py`** — Manages shared SDK clients and lazy factories (Redis, Twilio, GCS, Wikipedia sync + async, IMDB, Reddit, Genius, PSN, and the LLM provider). Import from here rather than re-instantiating. The exception is redgifs: `redgifs.aio.API` opens an `aiohttp.ClientSession` in its constructor, so it needs a running loop and is built lazily by `commands/afterdark.py:get_redgifs_client` (which also caches its auth token) and closed on lifespan shutdown.
 - **`database/models.py`** — ORM models: `Command`, `Phrase`, `Chat`, `ChatangoUser`, `Weather`, `PollResult`, `Sport`, `League`.
 - **`config.py`** — All configuration and constants loaded from `.env`. Includes hundreds of league/team IDs and API endpoints. Import constants from here; never hardcode them.
 - **`http_client.py`** — Shared `aiohttp` session (`get_http_session`, `request_timeout`, `close_http_session`) used by every HTTP-backed command.
@@ -334,15 +335,9 @@ happens to fail; a comparison missing either side is simply omitted rather than 
 ### Change-or-Stay Polls
 
 `!change` / `!stay` (`commands/polls/change.py`) run a per-room poll in two Redis keys:
-`changeorstay:<room>:open`, claimed with `SET NX` and holding the epoch second voting ends, and
-`changeorstay:<room>`, a voter -> vote hash written with `HSETNX` so each user votes once.
+`changeorstay:<room>:open` holds the voting deadline and `changeorstay:<room>` holds one vote per user.
 
-- **The bot closes the poll, not Redis.** Only the vote which wins the `SET NX` reports
-  `started=True`, and `create_message` then schedules `Bot._close_change_poll` via
-  `chatango.Client.add_task`. That task sleeps `CHANGE_POLL_DURATION`, then calls
-  `close_change_poll`, which reads and deletes both keys in one transaction, and posts the results
-  to the room. Results can't be read when the TTL runs out (the hash is already gone by then), and
-  an rq worker can't pickle a `Room`, which is why neither of those drives it.
+- Redis WATCH protects the deadline while a transaction opens the poll and records the first vote. Only the opener receives a deadline to schedule a closing task. Later votes use HSETNX and cannot arrive after the deadline. The timer checks the same deadline before reading and deleting the votes.
 - **The TTL is only a safety net.** Both keys expire `CHANGE_POLL_EXPIRY_GRACE` seconds after the
   poll ends, so a restart mid-poll can't wedge a room. That poll's results are lost, and the next
   vote to open a poll clears any orphaned votes.

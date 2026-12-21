@@ -132,9 +132,14 @@ async def _db_fetch_phrase(chat_message: str) -> Optional[CachedPhrase]:
 class Bot(chatango.Client):
     """Chatango bot."""
 
-    def __init__(self, username: str = "", password: str = "", rooms: list = []):
-        super().__init__(username=username, password=password, rooms=rooms)
+    def __init__(self, username: str = "", password: str = "", rooms: Optional[list] = None):
+        super().__init__(username=username, password=password, rooms=rooms or [])
         self.bot_username = username
+        self.ready_rooms: set[str] = set()
+
+    async def on_disconnect(self, room: Room) -> None:
+        """Await a fresh handshake before reporting a reconnected room as ready."""
+        self.ready_rooms.discard(room.name)
 
     async def on_started(self):
         """Initialize bot font and color settings across all connected rooms."""
@@ -157,6 +162,7 @@ class Bot(chatango.Client):
 
         :returns: None
         """
+        self.ready_rooms.add(room.name)
         level = bot_privilege_level(room)
         if level >= PrivilegeLevel.MODERATOR:
             LOGGER.success(f"Joined room `{room.name}` as {level.name.lower()}; moderation enabled.")
@@ -166,7 +172,9 @@ class Bot(chatango.Client):
                 "bans, message deletion & user IP persistence are disabled there."
             )
 
-    async def _close_change_poll(self, room_name: str, delay: float = CHANGE_POLL_DURATION) -> None:
+    async def _close_change_poll(
+        self, room_name: str, delay: float = CHANGE_POLL_DURATION, deadline: Optional[int] = None
+    ) -> None:
         """
         Wait out a change-or-stay poll, then close it and post its results to the room.
 
@@ -181,7 +189,7 @@ class Bot(chatango.Client):
         """
         await asyncio.sleep(delay)
         try:
-            results = await asyncio.to_thread(close_change_poll, room_name)
+            results = await asyncio.to_thread(close_change_poll, room_name, deadline)
             if not results:
                 return
             room = next((room for room in self.rooms.values() if room.name.lower() == room_name), None)
@@ -309,7 +317,7 @@ class Bot(chatango.Client):
         elif cmd_type == "livefixtures" and user_name:
             return await footy_live_fixtures(user_name, subs=False)
         elif cmd_type == "livefixtureswithsubs" and user_name:
-            return await footy_live_fixtures(user_name, subs=False)
+            return await footy_live_fixtures(user_name, subs=True)
         elif cmd_type == "livefixturestats" and room_name and user_name:
             return await footy_stats_for_live_fixtures(room_name, user_name)
         elif cmd_type == "footystats" and room_name and user_name:
@@ -381,11 +389,11 @@ class Bot(chatango.Client):
         elif cmd_type == "imagecount":
             return await asyncio.to_thread(gcs_count_images_in_bucket, content)
         elif cmd_type == "changeorstayvote" and room_name and user_name:
-            reply, started = await asyncio.to_thread(change_or_stay_vote, user_name, content, room_name)
-            if started:
+            reply, deadline = await asyncio.to_thread(change_or_stay_vote, user_name, content, room_name)
+            if deadline:
                 # `add_task` holds a strong reference until the task finishes; a bare
                 # `create_task` could be garbage-collected mid-sleep and never post results.
-                self.add_task(self._close_change_poll(room_name))
+                self.add_task(self._close_change_poll(room_name, deadline=deadline))
             return reply
         elif cmd_type == "changeorstay" and room_name and user_name:
             return await asyncio.to_thread(get_live_poll_results, user_name, room_name)
@@ -539,6 +547,10 @@ class Bot(chatango.Client):
             await ban_word(room, message, user_name, silent=True)
         elif "https://i.imgur.com/bQJxsBV.png" in chat_message:
             await ban_word(room, message, user_name, silent=True)
+        elif re.fullmatch(
+            rf"@{re.escape(bot_username)}\s+\*waves\*", CHATANGO_QUOTE_REGEX.sub(" ", chat_message).strip(), re.I
+        ):
+            await self._wave_back(room, user_name, bot_username)
         elif self._mentions_bot(chat_message):
             await self._respond_llm_prompt(user_name, room, chat_message)
         elif "idk wtf u did but bot is ded now, thanks" in chat_message:
@@ -590,9 +602,8 @@ class Bot(chatango.Client):
 
         :returns: None
         """
-        if CHATANGO_IGNORED_USERS:
-            if user_name in CHATANGO_IGNORED_USERS or message.ip in CHATANGO_IGNORED_IPS:
-                return ignored_user(user_name, message.ip)
+        if user_name in CHATANGO_IGNORED_USERS or (message.ip and message.ip in CHATANGO_IGNORED_IPS):
+            return ignored_user(user_name, message.ip)
         if chat_message == "!!":
             return
         if re.match(r"^!!.+$", chat_message):
@@ -616,9 +627,7 @@ class Bot(chatango.Client):
 
         :returns: None
         """
-        if f"@{bot_username}" in chat_message and "*waves*" in chat_message:
-            await self._wave_back(room, user_name, bot_username)
-        elif chat_message.endswith("only on aclee"):
+        if chat_message.endswith("only on aclee"):
             await room.send_message("™")
         elif chat_message.lower() == "tm":
             await self._trademark(room, message)

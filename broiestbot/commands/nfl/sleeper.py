@@ -1,108 +1,91 @@
 """Commands related to Sleeper Fantasy Football."""
 
-from typing import Optional, cast
+from collections import defaultdict
+from html import escape
+from typing import Any
 
+from aiohttp import ClientError
 from http_client import get_http_session, request_timeout
 from logger import LOGGER
 
 from config import SLEEPER_LEAGUE_ID
 
+SLEEPER_API = "https://api.sleeper.app/v1"
 
-async def get_sleeper_week_number() -> Optional[int]:
-    """
-    Get the current NFL week number from Sleeper API.
 
-    :returns: Optional[int]
-    """
-    LOGGER.info("Fetching current NFL week number from Sleeper...")
-    url = "https://api.sleeper.app/v1/state/nfl"
+async def _fetch_sleeper_json(endpoint: str) -> Any:
+    """Fetch a JSON payload using the shared session."""
     session = await get_http_session()
-    async with session.get(url, timeout=request_timeout(10)) as resp:
-        if resp.status == 200:
-            data = await resp.json(content_type=None)
-            LOGGER.info(f"Sleeper NFL Week: {data['week']}")
-            return cast(Optional[int], data["week"])
-    return None
+    async with session.get(f"{SLEEPER_API}/{endpoint}", timeout=request_timeout(10)) as response:
+        response.raise_for_status()
+        return await response.json(content_type=None)
 
 
-async def get_sleeper_league_users() -> dict:
-    """Fetch and return Sleeper fantasy football league users."""
-    try:
-        league_users = {}
-
-        url = f"https://api.sleeper.app/v1/league/{SLEEPER_LEAGUE_ID}/users"
-        session = await get_http_session()
-        async with session.get(url, timeout=request_timeout(10)) as resp:
-            league_user_response = await resp.json(content_type=None) if resp.status == 200 else []
-        for league_user in league_user_response:
-            user = {
-                league_user["user_id"]: {
-                    "user_id": league_user["user_id"],
-                    "username": league_user["display_name"],
-                    "avatar": league_user["metadata"].get("avatar"),
-                    "team_name": league_user["metadata"].get("team_name"),
-                    "commish": league_user.get("is_owner", False),
-                }
-            }
-            league_users.update(user)
-        return league_users
-    except Exception as e:
-        LOGGER.error(f"Error fetching Sleeper league users: {e}")
-        return {}
-
-
-async def fetch_sleeper_rosters(users: dict):
-    """Fetch and return Sleeper fantasy football rosters."""
-    try:
-        roster_users = []
-        url = f"https://api.sleeper.app/v1/league/{SLEEPER_LEAGUE_ID}/rosters"
-        session = await get_http_session()
-        async with session.get(url, timeout=request_timeout(10)) as resp:
-            rosters = await resp.json(content_type=None) if resp.status == 200 else []
-        for roster in rosters:
-            users[roster["owner_id"]].update({"roster_id": roster["roster_id"]})
-            roster_users.append(users[roster["owner_id"]])
-        return roster_users
-    except Exception as e:
-        LOGGER.error(f"Error fetching Sleeper rosters: {e}")
-        return {"error": "An error occurred while fetching rosters"}
+def _format_score(matchup: dict, roster_names: dict[int, str]) -> str:
+    """Format one roster's name and score, honoring a commissioner's override."""
+    roster_id = matchup["roster_id"]
+    name = escape(roster_names.get(roster_id, f"Roster {roster_id}"))
+    points = matchup.get("custom_points")
+    if points is None:
+        points = matchup.get("points")
+    score = f"{points:.2f}" if points is not None else "score unavailable"
+    return f"<b>{name}</b> {score}"
 
 
 async def fetch_sleeper_matchups(username: str) -> str:
-    """Fetch and return Sleeper fantasy football matchups."""
+    """
+    Return the configured Sleeper league's current-week scoreboard.
+
+    :param str username: Chatango user who requested the scoreboard.
+    :returns: Chatango HTML with weekly scores or an explanation if unavailable.
+    """
+    if not SLEEPER_LEAGUE_ID:
+        return "No Sleeper league is configured."
+
     try:
-        LOGGER.info("Fetching Sleeper matchups...")
-        week_number = await get_sleeper_week_number()
-        if week_number is None:
-            return f"Sorry @{username}, NFL season is OVAH!!! MORAN!!!!"
+        state = await _fetch_sleeper_json("state/nfl")
+        week = state["week"]
+        if week is None or week == 0:
+            return f"Sorry @{escape(username)}, Sleeper has no current NFL week."
+        if not isinstance(week, int) or isinstance(week, bool) or week < 0:
+            raise ValueError("Unexpected Sleeper NFL week")
 
-        users = await get_sleeper_league_users()
-        users = await fetch_sleeper_rosters(users)
+        league = f"league/{SLEEPER_LEAGUE_ID}"
+        matchups = await _fetch_sleeper_json(f"{league}/matchups/{week}")
+        if not isinstance(matchups, list):
+            raise ValueError("Unexpected Sleeper matchup response")
+        if not matchups:
+            return f"No Sleeper matchups are available for Week {week}."
 
-        url = f"https://api.sleeper.app/v1/league/{SLEEPER_LEAGUE_ID}/matchups/{week_number}"
-        session = await get_http_session()
-        async with session.get(url, timeout=request_timeout(10)) as resp:
-            if resp.status != 200:
-                return "Failed to fetch matchups"
-            matchups = sorted(await resp.json(content_type=None), key=lambda m: m["matchup_id"])
+        users = await _fetch_sleeper_json(f"{league}/users")
+        rosters = await _fetch_sleeper_json(f"{league}/rosters")
+        owners = {user["user_id"]: user for user in users}
+        roster_names = {}
+        for roster in rosters:
+            roster_id = roster["roster_id"]
+            owner = owners.get(roster.get("owner_id"), {})
+            metadata = owner.get("metadata") or {}
+            roster_names[roster_id] = metadata.get("team_name") or owner.get("display_name") or f"Roster {roster_id}"
 
-        matchups_response = "\n\n\n"
+        groups: dict[int, list[dict]] = defaultdict(list)
+        unpaired = []
+        for matchup in matchups:
+            matchup_id = matchup.get("matchup_id")
+            if matchup_id is None:
+                unpaired.append(matchup)
+            else:
+                groups[matchup_id].append(matchup)
 
-        j = 0
-        for i in range(0, len(matchups), 2):
-            LOGGER.info("------------------------------")
-            team1 = matchups[j]
-            team2 = matchups[j + 1]
-            LOGGER.info(f"Matchup #{j} | i = {i}")
-            LOGGER.info(f"Team 1: {team1}")
-            LOGGER.info(f"Player 1: {users[team1['roster_id']]}")
-            LOGGER.info(f"Team 2: {team2}")
-            LOGGER.info(f"Player 2: {users[team2['roster_id']]}")
-            LOGGER.info("------------------------------")
-            matchups_response += f"<b>{users[team1['roster_id']]['team_name']}</b> ({users[team1['roster_id']]['username']}) vs <b>{users[team2['roster_id']]['team_name']}</b> ({users[team2['roster_id']]['username']})\n WIP lol \n\n"
-            j += 1
-        LOGGER.info(f"MATCHUPS: {matchups_response}")
-        return matchups_response
-    except Exception as e:
-        LOGGER.error(f"Error fetching Sleeper matchups: {e}")
-        return "An error occurred while fetching matchups"
+        lines = [f"<b>Sleeper Week {week} scoreboard</b>"]
+        for matchup_id in sorted(groups):
+            teams = sorted(groups[matchup_id], key=lambda team: team["roster_id"])
+            if len(teams) == 2 and teams[0]["roster_id"] != teams[1]["roster_id"]:
+                lines.append(" vs ".join(_format_score(team, roster_names) for team in teams))
+            else:
+                unpaired.extend(teams)
+        for team in sorted(unpaired, key=lambda team: team["roster_id"]):
+            lines.append(f"{_format_score(team, roster_names)} (no opponent listed)")
+        return "\n".join(lines)
+    except (ClientError, TimeoutError, KeyError, TypeError, ValueError) as error:
+        LOGGER.warning("Could not load Sleeper scoreboard: {}", type(error).__name__)
+        return "Sleeper scores are unavailable right now."

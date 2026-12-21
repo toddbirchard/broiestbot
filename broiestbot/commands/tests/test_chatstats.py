@@ -216,3 +216,38 @@ def test_busiest_hour_without_data():
 @pytest.mark.parametrize("hour, expected", [(0, "12am"), (9, "9am"), (12, "12pm"), (21, "9pm")])
 def test_format_hour(hour, expected):
     assert format_hour(hour) == expected
+
+
+def test_simultaneous_recaps_share_room_budget():
+    async def read(*args):
+        await asyncio.sleep(0)
+        return _lines(10)
+
+    async def run():
+        await asyncio.gather(*(tldr_recap("room", str(i)) for i in range(5)), tldr_recap("another", "todd"))
+
+    with (
+        patch.object(chatstats, "_fetch_recent_chat_lines", read),
+        patch.object(chatstats, "ask_llm", AsyncMock(return_value="ok")) as ask,
+    ):
+        asyncio.run(run())
+        assert ask.await_count == 2
+        assert not chatstats._TLDR_PENDING
+
+
+def test_wrapped_filter_excludes_bot_and_command_messages():
+    from sqlalchemy import create_engine, select
+
+    from database.models import Chat
+
+    with create_engine("sqlite://").begin() as db:
+        Chat.__table__.create(db)
+        db.execute(
+            Chat.__table__.insert(),
+            [
+                dict(username=name, room="test", message=msg, created_at=START)
+                for name, msg in [("BroiestBot", "bot"), ("alice", "!command"), ("alice", "  !music"), ("bob", "hello")]
+            ],
+        )
+        rows = db.scalars(select(Chat.message).where(*chatstats._wrapped_filters("test", START)))
+        assert list(rows) == ["hello"]

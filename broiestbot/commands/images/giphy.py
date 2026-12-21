@@ -39,11 +39,11 @@ async def giphy_image_search(query: str) -> Optional[str]:
             return cast(Optional[str], image)
     except ClientResponseError as e:
         LOGGER.error(f"Giphy failed to fetch `{query}`: {e}")
-        return emojize(f":warning: yoooo giphy is down rn lmao :warning:", language="en")
+        return emojize(":warning: yoooo giphy is down rn lmao :warning:", language="en")
     except (ClientError, ValueError) as e:
         LOGGER.error(f"Error while fetching Giphy `{query}`: {e}")
-        return emojize(f":warning: holy sht u broke the bot im telling bro :warning:", language="en")
+        return emojize(":warning: holy sht u broke the bot im telling bro :warning:", language="en")
     except Exception as e:
         LOGGER.error(f"Giphy unexpected error for `{query}`: {e}")
-        return emojize(f":warning: AAAAAA I'M BROKEN WHAT DID YOU DO :warning:", language="en")
+        return emojize(":warning: AAAAAA I'M BROKEN WHAT DID YOU DO :warning:", language="en")
     return None

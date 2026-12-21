@@ -77,6 +77,18 @@ make update   # poetry update & regenerate requirements.txt
 make clean    # remove caches, logs, & the virtualenv
 ```
 
+### Tests and monitoring
+
+\`make test\` runs the bot and client unit suites with placeholder credentials and writes \`.reports/index.html\`. Tests ignore the application’s \`.env\`. The database module expects a CA certificate in \`creds/ca-certificate.crt\`. CI generates a temporary one for unit tests.
+
+For integration tests, export \`TEST_MYSQL_URI\` using the \`mysql+pymysql\` driver and a dedicated test server with a trusted CA. Run \`make integration\`. The account needs permission to create and drop a temporary database. Each run creates its own randomly named schema, seeds triggers and removes that schema on teardown. The database name in the URL is ignored.
+
+On the UNIX socket, \`/live\` checks the supervisor. The default endpoint returns 200 once at least one room has completed its handshake and remains connected. It returns 503 during startup or when no room is available. An unexpected client exit triggers a retry after five seconds.
+
+Both persistence flags default to off. Use true or false, yes or no, on or off, or 1 or 0. These flags control database writes. Operational logs separately include messages and available IPs. Production error alerts send the source location through a bounded background queue when Twilio is configured. Repeated alerts from one location are suppressed for a minute.
+
+NBA commands roll the season forward in July. Set \`NBA_SEASON_YEAR\` to override the derived season, for example \`2026-2027\`.
+
 ### Configuration
 
 Create a `.env` file with your Chatango configuration. These variables are required:

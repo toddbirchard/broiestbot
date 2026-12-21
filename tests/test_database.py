@@ -1,8 +1,7 @@
 """
 Integration tests for database persistence and query operations.
 
-These tests hit the real database. They use a TEST_USERNAME_PREFIX prefix so
-conftest.cleanup_test_rows can delete them after every test.
+Run with --mysql to create a unique schema on the explicitly selected test server.
 """
 
 import asyncio
@@ -16,7 +15,6 @@ from broiestbot.data.chats import persist_chat_logs
 from broiestbot.data.users import persist_user_data
 from database import Session, init_db
 from database.models import Chat, ChatangoUser
-
 from tests.conftest import TEST_USERNAME_PREFIX
 
 TEST_ROOM = "__pytest_room__"

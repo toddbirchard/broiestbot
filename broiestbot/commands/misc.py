@@ -127,7 +127,7 @@ def send_text_message(message: str, user: str, recipient: str) -> Optional[str]:
                 msg_status_simplified = f"{'MESSAGE SENT' if msg.status != 'failed' else 'FAILED TO SEND TEXT!'}"
                 msg_status = f"{'sent' if msg_status_emoji == ':green_circle:' else msg.status}"
                 msg_date_sent = datetime.now(pytz.timezone("America/New_York")).strftime("%I:%M %p")
-                LOGGER.success(f"Sent SMS to {recipient} ({msg.to}) from {user}: {msg.body}")
+                LOGGER.success(f"Sent SMS to {recipient} from {user}")
                 return emojize(
                     f'\n\n{msg_status_emoji} <b>{msg_status_simplified}</b>\n \
                         :four-thirty: {msg_date_sent}\n \

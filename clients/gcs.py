@@ -1,5 +1,7 @@
 """Connect to remote Google Cloud Storage client."""
 
+from functools import cached_property
+
 from google.cloud import storage
 from google.cloud.storage import Blob
 
@@ -11,15 +13,15 @@ class GCS:
         self.bucket_name = bucket_name
         self.bucket_url = bucket_url
 
-    @property
+    @cached_property
     def client(self):
         """Get GCS client."""
         return storage.Client()
 
-    @property
+    @cached_property
     def bucket(self):
         """Get GCS bucket."""
-        return self.client.get_bucket(self.bucket_name)
+        return self.client.bucket(self.bucket_name)
 
     def upload_file(self, local_file, remote_file):
         """Upload local image to GCS bucket."""

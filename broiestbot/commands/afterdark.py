@@ -180,13 +180,13 @@ async def get_redgifs_gif(query: str, username: str, after_dark_only: bool = Fal
         return "https://i.imgur.com/oGMHkqT.jpg"
     except ClientError as e:
         LOGGER.warning(f"ClientError while fetching nsfw image for `{query}`: {e}")
-        return emojize(f":warning: yea nah idk wtf ur searching for :warning:", language="en")
+        return emojize(":warning: yea nah idk wtf ur searching for :warning:", language="en")
     except IndexError as e:
         LOGGER.warning(f"IndexError while fetching nsfw image for `{query}`: {e}")
-        return emojize(f":warning: yea nah idk wtf ur searching for :warning:", language="en")
+        return emojize(":warning: yea nah idk wtf ur searching for :warning:", language="en")
     except Exception as e:
         LOGGER.warning(f"Unexpected error while fetching nsfw image for `{query}`: {e}")
-        return emojize(f":warning: dude u must b a freak cuz that just broke bot :warning:", language="en")
+        return emojize(":warning: dude u must b a freak cuz that just broke bot :warning:", language="en")
 
 
 def get_full_gif_metadata(image: dict) -> str:

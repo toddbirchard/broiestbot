@@ -37,7 +37,7 @@ def redis(redis_mock):
 def test_first_vote_opens_the_poll(redis):
     """The vote which opens a poll is the one told to schedule its close."""
     reply, started = change_or_stay_vote("alice", "change", ROOM)
-    assert started is True
+    assert started == NOW + CHANGE_POLL_DURATION
     assert "just started a poll" in reply
     assert redis.get(open_key(ROOM)) == str(NOW + CHANGE_POLL_DURATION)
     assert redis.hgetall(poll_key(ROOM)) == {"alice": "change"}
@@ -47,7 +47,7 @@ def test_later_votes_join_without_reopening(redis):
     """Only the first vote opens the poll, so only one closing timer is ever scheduled."""
     change_or_stay_vote("alice", "change", ROOM)
     reply, started = change_or_stay_vote("bob", "stay", ROOM)
-    assert started is False
+    assert started is None
     assert "just started" not in reply
     assert live_poll_results(ROOM) == (["alice"], ["bob"])
 
@@ -75,7 +75,7 @@ def test_a_user_votes_once(redis):
     """A second vote is refused, and can't flip the first."""
     change_or_stay_vote("alice", "change", ROOM)
     reply, started = change_or_stay_vote("alice", "stay", ROOM)
-    assert started is False
+    assert started is None
     assert "already voted" in reply
     assert redis.hgetall(poll_key(ROOM)) == {"alice": "change"}
 
@@ -91,7 +91,7 @@ def test_polls_are_kept_per_room(redis):
     """A poll in one room is invisible to, and can't be voted on from, another."""
     change_or_stay_vote("alice", "change", ROOM)
     _, started = change_or_stay_vote("bob", "stay", OTHER_ROOM)
-    assert started is True
+    assert started == NOW + CHANGE_POLL_DURATION
     assert live_poll_results(ROOM) == (["alice"], [])
     assert live_poll_results(OTHER_ROOM) == ([], ["bob"])
 
@@ -112,7 +112,7 @@ def test_countdown_without_a_poll_is_zero(redis):
 def test_redis_failure_answers_in_chat_and_schedules_nothing(redis):
     with patch.object(redis, "set", side_effect=RedisError("down")):
         reply, started = change_or_stay_vote("alice", "change", ROOM)
-    assert started is False
+    assert started is None
     assert "strugglin with polls" in reply
 
 
@@ -148,7 +148,7 @@ def test_a_vote_after_closing_opens_a_fresh_poll(redis):
     change_or_stay_vote("alice", "change", ROOM)
     close_change_poll(ROOM)
     _, started = change_or_stay_vote("alice", "stay", ROOM)
-    assert started is True
+    assert started == NOW + CHANGE_POLL_DURATION
     assert live_poll_results(ROOM) == ([], ["alice"])
 
 
@@ -180,3 +180,29 @@ def test_stay_verdict():
 
 def test_tied_poll_is_a_stalemate():
     assert "STALEMATE" in completed_poll_results(["alice"], ["bob"])
+
+
+def test_stale_timer_cannot_close_new_poll(redis):
+    _, deadline = change_or_stay_vote("alice", "change", ROOM)
+    assert close_change_poll(ROOM, deadline - 1) is None
+    assert live_poll_results(ROOM) == (["alice"], [])
+    with patch.object(change, "time", return_value=deadline):
+        reply, _ = change_or_stay_vote("bob", "stay", ROOM)
+    assert "ended" in reply
+    assert "alice" in close_change_poll(ROOM, deadline)
+
+
+def test_racing_openers_keep_both_votes(redis):
+    original = redis.pipeline
+    first = original()
+    execute = first.execute
+
+    def interleave():
+        if redis.get(open_key(ROOM)) is None:
+            assert change_or_stay_vote("bob", "stay", ROOM)[1]
+        return execute()
+
+    first.execute = interleave
+    with patch.object(redis, "pipeline", side_effect=[first, original()]):
+        assert change_or_stay_vote("alice", "change", ROOM)[1] is None
+    assert live_poll_results(ROOM) == (["alice"], ["bob"])

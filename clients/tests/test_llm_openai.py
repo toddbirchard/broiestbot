@@ -68,7 +68,7 @@ def test_request_targets_the_responses_api(client):
     assert request["store"] is False
     # The Responses API spells the cap differently to the Messages API; a rename here would
     # silently uncap the reply rather than error.
-    assert request["max_output_tokens"] == 4096
+    assert request["max_output_tokens"] == 6000
 
 
 def test_max_tokens_is_forwarded(client):

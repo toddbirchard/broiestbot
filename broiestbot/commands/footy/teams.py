@@ -23,7 +23,7 @@ from .upcoming import (
     check_fixture_start_date,
     get_preferred_time_format,
 )
-from .util import get_season_year
+from .util import get_season_year, wait_for_footy_request_slot
 
 
 async def fetch_aafk_fixture_data(room: str, username: str) -> Optional[str]:
@@ -37,13 +37,16 @@ async def fetch_aafk_fixture_data(room: str, username: str) -> Optional[str]:
     """
     try:
         tz_name = await get_preferred_timezone(room, username)
-        season = get_season_year(OBOS_LIGAEN_ID)
         live_fixture = await fetch_live_fixture_for_team(AALESUND_TEAM_ID, tz_name)
         if live_fixture:
-            pass
-            fixture_id = live_fixture[0]["fixture"]["id"]
+            game = live_fixture[0]
+            home, away = game["teams"]["home"]["name"], game["teams"]["away"]["name"]
+            status = game["fixture"]["status"]
+            clock = f"{status['elapsed']}'" if status.get("elapsed") is not None else status["short"]
+            goals = game["goals"]
+            return f"<b>{home} {goals['home'] or 0}–{goals['away'] or 0} {away}</b> ({clock})"
         return await fetch_next_five_fixtures_per_team(
-            room, username, AALESUND_TEAM_ID, OBOS_LIGAEN_ID, "🇳🇴 AALESUND F.K."
+            room, username, AALESUND_TEAM_ID, OBOS_LIGAEN_ID, "🇳🇴 AALESUND F.K.", tz_name
         )
     except ClientError as e:
         LOGGER.exception(f"ClientError while fetching AAFK data: {e}")
@@ -58,12 +61,12 @@ async def fetch_live_fixture_for_team(team_id: int, tz_name: str) -> Optional[Li
 
     :param int team_id: ID of footy team.
     :param str tz_name: Timezone of the user who triggered the command.
-    :param int season: Season year.
 
     :returns: Optional[List[dict]]
     """
     try:
-        params: dict[str, str | int] = {"league": team_id, "live": "all", "timezone": tz_name}
+        params: dict[str, str | int] = {"team": team_id, "live": "all", "timezone": tz_name}
+        await wait_for_footy_request_slot()
         session = await get_http_session()
         async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
             if resp.status == 200:
@@ -80,7 +83,7 @@ async def fetch_live_fixture_for_team(team_id: int, tz_name: str) -> Optional[Li
 
 
 async def fetch_next_five_fixtures_per_team(
-    room: str, username: str, team_id: int, league_id: int, team_name: str
+    room: str, username: str, team_id: int, league_id: int, team_name: str, tz_name: Optional[str] = None
 ) -> Optional[str]:
     """
     Fetch next 5 fixtures scheduled for a given team.
@@ -94,10 +97,11 @@ async def fetch_next_five_fixtures_per_team(
     :returns: Optional[str]
     """
     try:
-        tz_name = await get_preferred_timezone(room, username)
+        tz_name = tz_name or await get_preferred_timezone(room, username)
         upcoming_fixtures = f"\n\n\n\n<b>{team_name}</b>\n"
         season = get_season_year(league_id)
         params: dict[str, str | int] = {"season": season, "team": team_id, "next": "5", "timezone": tz_name}
+        await wait_for_footy_request_slot()
         session = await get_http_session()
         async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
             fixtures = (await resp.json(content_type=None)).get("response")
@@ -137,6 +141,7 @@ async def fetch_fox_fixtures(room: str, username: str) -> Optional[str]:
         upcoming_foxtures = "\n\n\n\n<b>:fox: FOXTURES</b>\n"
         season = get_season_year(ENGLISH_CHAMPIONSHIP_LEAGUE_ID)
         params: dict[str, str | int] = {"season": season, "team": FOXES_TEAM_ID, "next": "7", "timezone": tz_name}
+        await wait_for_footy_request_slot()
         session = await get_http_session()
         async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
             fixtures = (await resp.json(content_type=None)).get("response")

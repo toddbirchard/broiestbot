@@ -1,7 +1,6 @@
 PROJECT_NAME := $(shell basename $CURDIR)
 VIRTUAL_ENVIRONMENT := $(CURDIR)/.venv
 LOCAL_PYTHON := $(VIRTUAL_ENVIRONMENT)/bin/python
-LOCAL_PYTHON_ACTIVATE := $(VIRTUAL_ENVIRONMENT)/bin/activate
 
 define HELP
 Manage $(PROJECT_NAME). Usage:
@@ -12,7 +11,9 @@ make kill       - Kill running instance of the bot.
 make deploy     - Set up project & run locally.
 make update     - Update dependencies via Poetry and output resulting `requirements.txt`.
 make format     - Run Python code formatter & sort dependencies.
-make lint       - Check code formatting with flake8.
+make lint       - Check code with flake8.
+make test       - Run unit tests and build coverage reports.
+make integration - Run disposable MySQL tests using TEST_MYSQL_URI.
 make clean      - Remove extraneous compiled files, caches, logs, etc.
 
 endef
@@ -34,7 +35,7 @@ $(VIRTUAL_ENVIRONMENT):
 
 .PHONY: run
 run: env
-	$(LOCAL_PYTHON) -m uvicorn asgi:app --uds $(CURDIR)/broiestbot.sock --lifespan on --workers 1
+	@echo $$$$ > $(CURDIR)/broiestbot.pid; exec $(LOCAL_PYTHON) -m uvicorn asgi:app --uds $(CURDIR)/broiestbot.sock --lifespan on --workers 1
 
 .PHONY: install
 install: env
@@ -44,26 +45,27 @@ install: env
 
 .PHONY: kill
 kill:
-	@if pgrep -f broiestbot > /dev/null; then \
-		echo "Killing running instances of $(PROJECT_NAME)..."; \
-		pkill -f broiestbot || true; \
-	else \
-		echo "No running instances of $(PROJECT_NAME) found."; \
+	@pid=$$(cat "$(CURDIR)/broiestbot.pid" 2>/dev/null) || exit 0; \
+	case "$$pid" in ""|*[!0-9]*) exit 1;; esac; \
+	if ps -p "$$pid" -o command= | grep -Fq -- "uvicorn asgi:app --uds $(CURDIR)/broiestbot.sock"; then \
+		kill "$$pid" && rm -f "$(CURDIR)/broiestbot.pid"; \
 	fi
+
+.PHONY: integration
+integration: env
+	$(LOCAL_PYTHON) -m pytest tests/test_database.py --mysql -v
 
 .PHONY: deploy
 deploy:
-	make clean \
-	make install \
-	make run
+	$(MAKE) install
+	$(MAKE) run
 
 .PHONY: test
 test: env
 	$(LOCAL_PYTHON) -m \
-		coverage run -m pytest -v \
-		--disable-pytest-warnings && \
-		coverage html --title='Coverage Report' -d .reports && \
-		open .reports/index.html
+		coverage run -m pytest broiestbot clients -v \
+		--disable-warnings && \
+		$(LOCAL_PYTHON) -m coverage html --title='Coverage Report' -d .reports
 
 .PHONY: update
 update: env
@@ -74,9 +76,8 @@ update: env
 
 .PHONY: format
 format: env
-	source $(LOCAL_PYTHON_ACTIVATE) \
-	isort --multi-line=3 . \
-	&& black .
+	$(LOCAL_PYTHON) -m isort .
+	$(LOCAL_PYTHON) -m black .
 
 .PHONY: lint
 lint: env
@@ -88,7 +89,6 @@ lint: env
 
 .PHONY: clean
 clean:
-	find . -name 'poetry.lock' -delete && \
 	find . -name '.coverage' -delete && \
 	find . -wholename '**/*.pyc' -delete && \
 	find . -wholename '**/logs/*.json' -exec rm -rf {} + && \
