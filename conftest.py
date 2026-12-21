@@ -15,6 +15,8 @@ os.environ.update(
     ANTHROPIC_API_KEY="test",
     PERSIST_CHAT_DATA="false",
     PERSIST_USER_DATA="false",
+    # Tests never reach a real Redis; ones that need it install `FakeAsyncRedis` via `fake_async_redis`.
+    REDIS_HOST="",
 )
 
 
@@ -40,3 +42,21 @@ def pytest_ignore_collect(collection_path, config):
     if collection_path.name == "test_database.py" and not config.getoption("--mysql"):
         return True
     return None
+
+
+@pytest.fixture
+def fake_async_redis(monkeypatch):
+    """
+    Install an in-memory async Redis as the client every `get_async_redis()` caller receives.
+
+    :returns: tests.fake_redis.FakeAsyncRedis
+    """
+    import redis_client
+
+    from tests.fake_redis import FakeAsyncRedis
+
+    fake = FakeAsyncRedis()
+    monkeypatch.setattr(redis_client, "_client", fake)
+    redis_client.reset_redis_failures()
+    yield fake
+    redis_client.reset_redis_failures()

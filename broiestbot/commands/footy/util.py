@@ -24,6 +24,7 @@ from http_client import get_http_session
 from logger import LOGGER
 from pytz import BaseTzInfo
 
+from broiestbot.data.shared_cache import cache_get, cache_set
 from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     AFCON_CUP_ID,
@@ -285,9 +286,16 @@ async def fetch_league_team_ids(league_id: int) -> List[int]:
     cached = _LEAGUE_TEAMS_CACHE.get(league_id)
     if cached and cached[0] > time.monotonic() and cached[1] == season:
         return list(cached[2])
+    shared_key = f"footy:league-teams:{league_id}:{season}"
+    shared = await cache_get(shared_key)
+    if shared is not None and shared[0]:
+        team_ids = [int(team_id) for team_id in shared[0]]
+        _LEAGUE_TEAMS_CACHE[league_id] = (time.monotonic() + shared[1], season, team_ids)
+        return list(team_ids)
     team_ids = await request_league_team_ids(league_id, season)
     if team_ids:
         _LEAGUE_TEAMS_CACHE[league_id] = (time.monotonic() + FOOTY_LEAGUE_TEAMS_CACHE_TTL, season, team_ids)
+        await cache_set(shared_key, team_ids, FOOTY_LEAGUE_TEAMS_CACHE_TTL)
         return list(team_ids)
     if cached:
         LOGGER.warning(f"Couldn't refresh clubs of league {league_id}; serving the {cached[1]} roster")

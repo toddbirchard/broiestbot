@@ -1014,34 +1014,6 @@ files = [
 ]
 
 [[package]]
-name = "croniter"
-version = "8.0.1"
-description = "croniter provides iteration for datetime object with cron like format"
-optional = false
-python-versions = ">=3.11"
-groups = ["main"]
-markers = "sys_platform == \"win32\" or sys_platform == \"emscripten\" or sys_platform != \"win32\" and sys_platform != \"emscripten\""
-files = [
-    {file = "croniter-8.0.1-py3-none-any.whl", hash = "sha256:cabb366b6f8b60d6951de25c0acfc66bb77055c38118de652f34d8c2093c6ae6"},
-    {file = "croniter-8.0.1.tar.gz", hash = "sha256:87c659e535f9b761726f2d8f116c73f954810d023ea37ba0e95d8b6d5a137b34"},
-]
-
-[package.dependencies]
-python-dateutil = "*"
-
-[[package]]
-name = "crontab"
-version = "1.0.5"
-description = "Parse and use crontab schedules in Python"
-optional = false
-python-versions = "*"
-groups = ["main"]
-markers = "sys_platform == \"win32\" or sys_platform == \"emscripten\" or sys_platform != \"win32\" and sys_platform != \"emscripten\""
-files = [
-    {file = "crontab-1.0.5.tar.gz", hash = "sha256:f80e01b4f07219763a9869f926dd17147278e7965a928089bca6d3dc80ae46d5"},
-]
-
-[[package]]
 name = "cryptography"
 version = "51.0.1"
 description = "cryptography is a package which provides cryptographic recipes and primitives to Python developers."
@@ -1230,22 +1202,6 @@ files = [
 mccabe = ">=0.7.0,<0.8.0"
 pycodestyle = ">=2.15.0,<2.16.0"
 pyflakes = ">=4.1.0,<4.2.0"
-
-[[package]]
-name = "freezegun"
-version = "1.5.5"
-description = "Let your Python tests travel through time"
-optional = false
-python-versions = ">=3.8"
-groups = ["main"]
-markers = "sys_platform == \"win32\" or sys_platform == \"emscripten\" or sys_platform != \"win32\" and sys_platform != \"emscripten\""
-files = [
-    {file = "freezegun-1.5.5-py3-none-any.whl", hash = "sha256:cd557f4a75cf074e84bc374249b9dd491eaeacd61376b9eb3c423282211619d2"},
-    {file = "freezegun-1.5.5.tar.gz", hash = "sha256:ac7742a6cc6c25a2c35e9292dfd554b897b517d2dec26891a2e8debf205cb94a"},
-]
-
-[package.dependencies]
-python-dateutil = ">=2.7"
 
 [[package]]
 name = "frozenlist"
@@ -3925,43 +3881,6 @@ pygments = ">=2.13.0,<3.0.0"
 jupyter = ["ipywidgets (>=7.5.1,<9)"]
 
 [[package]]
-name = "rq"
-version = "3.1.0"
-description = "RQ is a simple, lightweight, library for creating background jobs, and processing them."
-optional = false
-python-versions = ">=3.10"
-groups = ["main"]
-markers = "sys_platform == \"win32\" or sys_platform == \"emscripten\" or sys_platform != \"win32\" and sys_platform != \"emscripten\""
-files = [
-    {file = "rq-3.1.0-py3-none-any.whl", hash = "sha256:ba5c2411ea868d9c080207a89d6cd85f4d7a1e1daaf5e2941777a48c8df92a8c"},
-    {file = "rq-3.1.0.tar.gz", hash = "sha256:34c72fd08421a4271bc64257041ec1de3a82f0522e3b9434a1aa370e3910b71c"},
-]
-
-[package.dependencies]
-click = ">=5"
-croniter = "*"
-redis = ">=5.0.1"
-
-[[package]]
-name = "rq-scheduler"
-version = "0.14.0"
-description = "Provides job scheduling capabilities to RQ (Redis Queue)"
-optional = false
-python-versions = "*"
-groups = ["main"]
-markers = "sys_platform == \"win32\" or sys_platform == \"emscripten\" or sys_platform != \"win32\" and sys_platform != \"emscripten\""
-files = [
-    {file = "rq-scheduler-0.14.0.tar.gz", hash = "sha256:2d5a14a1ab217f8693184ebaa1fe03838edcbc70b4f76572721c0b33058cd023"},
-    {file = "rq_scheduler-0.14.0-py2.py3-none-any.whl", hash = "sha256:d4ec221a3d8c11b3ff55e041f09d9af1e17f3253db737b6b97e86ab20fc3dc0d"},
-]
-
-[package.dependencies]
-crontab = ">=0.23.0"
-freezegun = "*"
-python-dateutil = "*"
-rq = ">=2"
-
-[[package]]
 name = "setuptools"
 version = "84.2.1"
 description = "Most extensible Python build backend with support for C/C++ extension modules"
@@ -4569,4 +4488,4 @@ requests = "*"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "9b9973acb32c8db132569a469d9a8963bc390262b769f11c336dd5b6a8765b0b"
+content-hash = "db7ac60650bfb3b71bb6e62d06f3a85109bf726002f231fa5f33b0b5cdc24bff"

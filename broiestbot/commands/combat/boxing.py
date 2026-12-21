@@ -10,6 +10,7 @@ from typing import Dict, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from broiestbot.commands.llm import ask_llm
+from broiestbot.data.shared_cache import cache_get, cache_set
 from broiestbot.data.timezones import get_preferred_timezone
 from config import BOXING_CACHE_TTL
 
@@ -62,12 +63,18 @@ async def llm_fight_card(sport: str, room_name: str, user_name: str, tz_name: st
     cached = _CARD_CACHE.get(key)
     if cached and cached[0] > time.monotonic():
         return cached[1]
+    shared_key = f"fightcard:{sport.lower()}:{tz_name}"
+    shared = await cache_get(shared_key)
+    if shared is not None and isinstance(shared[0], str):
+        _CARD_CACHE[key] = (time.monotonic() + shared[1], shared[0])
+        return shared[0]
     prompt = _CARD_PROMPT.format(sport=sport, **_clock(tz_name))
     reply = await ask_llm(prompt, user_name, room_name)
     # Only a real answer is cached. `format_response_for_html` prefixes every model reply with
     # newlines; the in-persona error replies from `ask_llm` (rate limit, outage) carry none.
     if reply and reply.startswith("\n"):
         _CARD_CACHE[key] = (time.monotonic() + BOXING_CACHE_TTL, reply)
+        await cache_set(shared_key, reply, BOXING_CACHE_TTL)
     return reply
 
 

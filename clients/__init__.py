@@ -7,7 +7,6 @@ import praw
 import wikipediaapi
 from imdb import Cinemagoer
 from redis import Redis
-from rq_scheduler import Scheduler
 from twilio.rest import Client
 
 from config import (
@@ -107,7 +106,6 @@ r = Redis(
     decode_responses=True,
     password=REDIS_PASSWORD,
 )
-redis_scheduler = Scheduler(connection=r)
 
 # Playstation
 psn = PlaystationClient(PLAYSTATION_SSO_TOKEN)

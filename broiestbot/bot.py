@@ -12,6 +12,7 @@ from logger import LOGGER
 from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner,
     aafk_league_table_standings,
     all_leagues_golden_boot,
+    api_usage,
     bach_gang_counter,
     basic_message,
     blaze_time_remaining,
@@ -20,6 +21,7 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     chat_wrapped,
     close_change_poll,
     covid_cases_usa,
+    create_reminder,
     create_wiki_preview,
     epl_golden_boot,
     epl_recent_transfers,
@@ -39,6 +41,7 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     footy_team_lineups,
     footy_today_fixtures_odds,
     footy_upcoming_fixtures,
+    format_reminder,
     gcs_count_images_in_bucket,
     generate_link_preview,
     generate_llm_response,
@@ -71,10 +74,12 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     nba_standings,
     next_tv_episode,
     nontent_time_remaining,
+    pop_due_reminders,
     predict_fixture,
     prediction_leaderboard,
     random_image,
     search_youtube_video,
+    seen_user,
     send_text_message,
     spam_random_images_from_gcs_bucket,
     streaming_service_show,
@@ -86,6 +91,7 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     upcoming_nba_games,
     upcoming_sumo_matches,
     wiki_summary,
+    yappers,
 )
 from config import (
     BUND_LEAGUE_ID,
@@ -103,10 +109,12 @@ from config import (
     LIGA_LEAGUE_ID,
     LIGUE_ONE_ID,
     PRIMEIRA_LIGA_ID,
+    REMINDER_POLL_INTERVAL,
     YOUTUBE_VIDEO_ID_REGEX,
 )
 
 from .data import persist_chat_logs, persist_user_data
+from .data.activity import record_activity
 from .data.triggers import CachedCommand, CachedPhrase, trigger_cache
 from .moderation import (
     PrivilegeLevel,
@@ -136,13 +144,18 @@ class Bot(chatango.Client):
         super().__init__(username=username, password=password, rooms=rooms or [])
         self.bot_username = username
         self.ready_rooms: set[str] = set()
+        self._reminders_started = False
 
     async def on_disconnect(self, room: Room) -> None:
         """Await a fresh handshake before reporting a reconnected room as ready."""
         self.ready_rooms.discard(room.name)
 
     async def on_started(self):
-        """Initialize bot font and color settings across all connected rooms."""
+        """Initialize bot font and color settings across all connected rooms, and start delivering reminders."""
+        if not self._reminders_started:
+            # `add_task` keeps the loop referenced, and `end_tasks` cancels it when this client stops.
+            self._reminders_started = True
+            self.add_task(self._deliver_reminders())
         for room in self.rooms.values():
             room.set_font(
                 name_color="000000",
@@ -199,6 +212,34 @@ class Bot(chatango.Client):
             await room.send_message(results, use_html=True)
         except Exception as e:
             LOGGER.exception(f"Failed to close change-or-stay poll in `{room_name}`: {e}")
+
+    async def _deliver_reminders(self) -> None:
+        """
+        Post every `!remindme` reminder which has come due in a joined room, forever.
+
+        Like `_close_change_poll`, this runs under `add_task`, so every failure is logged and
+        swallowed: one bad tick must not end reminders for the life of the client.
+
+        :returns: None
+        """
+        while True:
+            await asyncio.sleep(REMINDER_POLL_INTERVAL)
+            await self._deliver_due_reminders()
+
+    async def _deliver_due_reminders(self) -> None:
+        """
+        Claim and post the reminders due in each connected room.
+
+        :returns: None
+        """
+        for room in list(self.rooms.values()):
+            if not getattr(room, "connected", False):
+                continue
+            try:
+                for reminder, due in await pop_due_reminders(room.name.lower()):
+                    await room.send_message(format_reminder(reminder, due), use_html=True)
+            except Exception as e:
+                LOGGER.exception(f"Failed to deliver reminders in `{room.name}`: {e}")
 
     async def on_mod_added(self, room: Room, user: User) -> None:
         """
@@ -433,6 +474,14 @@ class Bot(chatango.Client):
             return await boxing_card(room_name, user_name)
         elif cmd_type == "fight" and room_name and user_name:
             return await fighter_lookup(room_name, user_name, args)
+        elif cmd_type == "seen" and room_name and user_name:
+            return await seen_user(room_name, user_name, args)
+        elif cmd_type == "yappers" and room_name:
+            return await yappers(room_name, args)
+        elif cmd_type == "remindme" and room_name and user_name:
+            return await create_reminder(room_name, user_name, args)
+        elif cmd_type == "apiusage":
+            return await api_usage()
         # elif cmd_type == "philliesgames":
         #    return today_phillies_games(
         # elif cmd_type == "youtube" and args:
@@ -473,7 +522,7 @@ class Bot(chatango.Client):
     @staticmethod
     async def _persist_message(room_name: str, user: User, message: RoomMessage, bot_username: str) -> None:
         """
-        Save the sender's metadata & the chat log concurrently, logging rather than raising failures.
+        Save the sender's metadata, the chat log & their activity concurrently, logging rather than raising failures.
 
         :param str room_name: Lowercased name of the room the message was sent in.
         :param User user: Sender of the message.
@@ -485,6 +534,7 @@ class Bot(chatango.Client):
         results = await asyncio.gather(
             persist_user_data(room_name, user, message, bot_username),
             persist_chat_logs(user.name, room_name, message.body, bot_username),
+            record_activity(room_name, user, message.body, bot_username),
             return_exceptions=True,
         )
         for result in results:
