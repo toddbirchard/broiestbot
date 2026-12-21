@@ -172,7 +172,7 @@ class Bot(chatango.Client):
                 "bans, message deletion & user IP persistence are disabled there."
             )
 
-    async def _close_change_poll(self, room_name: str, delay: float = CHANGE_POLL_DURATION) -> None:
+    async def _close_change_poll(self, room_name: str, delay: float = CHANGE_POLL_DURATION, deadline: Optional[int] = None) -> None:
         """
         Wait out a change-or-stay poll, then close it and post its results to the room.
 
@@ -187,7 +187,7 @@ class Bot(chatango.Client):
         """
         await asyncio.sleep(delay)
         try:
-            results = await asyncio.to_thread(close_change_poll, room_name)
+            results = await asyncio.to_thread(close_change_poll, room_name, deadline)
             if not results:
                 return
             room = next((room for room in self.rooms.values() if room.name.lower() == room_name), None)
@@ -387,11 +387,11 @@ class Bot(chatango.Client):
         elif cmd_type == "imagecount":
             return await asyncio.to_thread(gcs_count_images_in_bucket, content)
         elif cmd_type == "changeorstayvote" and room_name and user_name:
-            reply, started = await asyncio.to_thread(change_or_stay_vote, user_name, content, room_name)
-            if started:
+            reply, deadline = await asyncio.to_thread(change_or_stay_vote, user_name, content, room_name)
+            if deadline:
                 # `add_task` holds a strong reference until the task finishes; a bare
                 # `create_task` could be garbage-collected mid-sleep and never post results.
-                self.add_task(self._close_change_poll(room_name))
+                self.add_task(self._close_change_poll(room_name, deadline=deadline))
             return reply
         elif cmd_type == "changeorstay" and room_name and user_name:
             return await asyncio.to_thread(get_live_poll_results, user_name, room_name)

@@ -240,3 +240,10 @@ def test_failed_live_fetch_falls_back_to_official_table():
     official_result, _ = run_table({FOOTY_STANDINGS_ENDPOINT: standings_response()}, live=False)
 
     assert live_result == official_result
+
+
+def test_official_tiebreaks_survive_when_no_match_applies():
+    rows = table()
+    rows[1]["points"] = rows[0]["points"]
+    rows[1]["goalsDiff"] = 99
+    assert [row.standing for row in apply_live_matches(rows,{})] == rows

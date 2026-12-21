@@ -14,7 +14,7 @@ from aiohttp import ClientError
 from emoji import emojize
 from http_client import get_http_session
 from logger import LOGGER
-from sqlalchemy import case, func, select
+from sqlalchemy import bindparam, case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from broiestbot.data.timezones import get_preferred_timezone
@@ -37,7 +37,7 @@ from .upcoming import (
     UPCOMING_FIXTURE_WINDOW_DAYS,
     fetch_upcoming_fixtures_by_date_range,
 )
-from .util import abbreviate_team_name, filter_league_fixtures
+from .util import abbreviate_team_name, filter_league_fixtures, footy_request_limiter, gather_limited, fetch_footy_response, wait_for_footy_request_slot
 
 #: `<team> <home>-<away> <team>`, ie: `pool 2-1 palace` or `man city 3 : 0 fleetwood`.
 PREDICTION_REGEX = re.compile(r"^(.+?)\s+(\d{1,2})\s*[-:]\s*(\d{1,2})\s+(.+)$")
@@ -52,8 +52,10 @@ _FILLER_WORDS = frozenset({"fc", "afc", "cf", "sc", "the"})
 
 _HELP = "usage: !predict pool 2-1 palace"
 
-#: `(expires_at, fixtures)` — upcoming fixtures across `FOOTY_LEAGUES`, cached for `PREDICTION_FIXTURE_CACHE_TTL`.
-_UPCOMING_CACHE: Optional[Tuple[float, List[dict]]] = None
+# Cache successful leagues separately so a transient error can be retried immediately.
+_UPCOMING_CACHE: dict[int, tuple[float, list[dict]]] = {}
+_refresh_task: Optional[asyncio.Task] = None
+_settlement_task: Optional[asyncio.Task] = None
 
 
 @dataclass(frozen=True)
@@ -205,16 +207,25 @@ async def fetch_predictable_fixtures() -> Optional[List[dict]]:
 
     :returns: Optional[List[dict]] — None only when every league failed.
     """
-    global _UPCOMING_CACHE
-    if _UPCOMING_CACHE and _UPCOMING_CACHE[0] > time.monotonic():
-        return _UPCOMING_CACHE[1]
+    global _refresh_task
+    if _refresh_task is None or _refresh_task.done():
+        _refresh_task = asyncio.create_task(_refresh_leagues())
+    return await asyncio.shield(_refresh_task)
+
+
+async def _refresh_leagues() -> Optional[List[dict]]:
     league_ids = list(dict.fromkeys(FOOTY_LEAGUES.values()))
-    results = await asyncio.gather(*(_fetch_league_fixtures(league_id) for league_id in league_ids))
-    if all(result is None for result in results):
-        return None
-    fixtures = [fixture for result in results if result for fixture in result]
-    _UPCOMING_CACHE = (time.monotonic() + PREDICTION_FIXTURE_CACHE_TTL, fixtures)
-    return fixtures
+    now = time.monotonic()
+    missing = [key for key in league_ids if key not in _UPCOMING_CACHE or _UPCOMING_CACHE[key][0] <= now]
+    if missing:
+        results = await gather_limited(footy_request_limiter(), (_fetch_league_fixtures(key) for key in missing))
+        for key, result in zip(missing, results):
+            if result is None:
+                _UPCOMING_CACHE.pop(key, None)
+            else:
+                _UPCOMING_CACHE[key] = time.monotonic() + PREDICTION_FIXTURE_CACHE_TTL, result
+    available = [_UPCOMING_CACHE[key][1] for key in league_ids if key in _UPCOMING_CACHE]
+    return [fixture for league in available for fixture in league] if available else None
 
 
 async def _fetch_league_fixtures(league_id: int) -> Optional[List[dict]]:
@@ -327,6 +338,13 @@ async def settle_predictions() -> int:
 
     :returns: int — number of predictions settled.
     """
+    global _settlement_task
+    if _settlement_task is None or _settlement_task.done():
+        _settlement_task = asyncio.create_task(_settle_pending())
+    return await asyncio.shield(_settlement_task)
+
+
+async def _settle_pending() -> int:
     try:
         pending = await _fetch_unsettled_predictions(_utcnow() - PREDICTION_SETTLE_AFTER)
     except SQLAlchemyError as e:
@@ -398,15 +416,12 @@ async def fetch_fixtures_by_id(fixture_ids: Sequence[int]) -> Dict[int, dict]:
         batch = fixture_ids[start : start + PREDICTION_SETTLE_BATCH_SIZE]
         params = {"ids": "-".join(str(fixture_id) for fixture_id in batch)}
         try:
-            async with session.get(FOOTY_FIXTURES_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
-                if resp.status != 200:
-                    LOGGER.warning(f"Unexpected status {resp.status} settling fixtures {params['ids']}")
-                    continue
-                body = await resp.json(content_type=None)
-        except ClientError as e:
+            await wait_for_footy_request_slot()
+            rows = await fetch_footy_response(session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "settlements")
+        except (ClientError, TimeoutError) as e:
             LOGGER.error(f"ClientError fetching fixtures {params['ids']} to settle: {e}")
             continue
-        for fixture in body.get("response") or []:
+        for fixture in rows or []:
             fixtures[fixture["fixture"]["id"]] = fixture
     return fixtures
 
@@ -434,17 +449,19 @@ async def _save_settlements(settlements: Sequence[Settlement]) -> None:
 
     :returns: None
     """
+    if not settlements:
+        return
     settled_at = _utcnow()
+    table = Prediction.__table__
+    update = table.update().where(table.c.id == bindparam("prediction_id"), table.c.points.is_(None))
+    rows = [
+        {"prediction_id": item.prediction_id, "points": item.points, "void": item.void,
+         "settled_at": settled_at, "final_home_goals": item.final[0] if item.final else None,
+         "final_away_goals": item.final[1] if item.final else None}
+        for item in settlements
+    ]
     async with async_session.begin() as db:
-        for settlement in settlements:
-            prediction = await db.get(Prediction, settlement.prediction_id)
-            if prediction is None:
-                continue
-            prediction.points = settlement.points
-            prediction.void = settlement.void
-            prediction.settled_at = settled_at
-            if settlement.final:
-                prediction.final_home_goals, prediction.final_away_goals = settlement.final
+        await db.execute(update, rows)
 
 
 # ---------------------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 """Recaps and stats built from the room's own persisted chat logs (`!tldr`, `!wrapped`)."""
 
+import asyncio
 import re
 import time
 from collections import Counter
@@ -23,6 +24,7 @@ from config import (
     TLDR_MAX_LOOKBACK_HOURS,
     TLDR_MAX_MESSAGES,
     TLDR_MIN_MESSAGES,
+    WRAPPED_CACHE_SECONDS,
     WRAPPED_MAX_SCANNED_MESSAGES,
     WRAPPED_STOPWORDS,
     WRAPPED_TOP_CHATTERS,
@@ -38,6 +40,8 @@ _BOT_NAMES = frozenset(name.lower() for name in CHATANGO_BOTS)
 
 #: Room name -> `time.monotonic()` of its last `!tldr`, enforcing `TLDR_COOLDOWN_SECONDS`.
 _TLDR_LAST_RUN: Dict[str, float] = {}
+_TLDR_PENDING: set[str] = set()
+_ROOM_WRAPPED_CACHE: dict[str, tuple[int, float, str]] = {}
 
 _URL_REGEX = re.compile(r"\S+://\S+|www\.\S+", re.IGNORECASE)
 _MENTION_REGEX = re.compile(r"@(\w+)")
@@ -93,19 +97,28 @@ async def tldr_recap(room_name: str, user_name: str) -> Optional[str]:
     elapsed = _tldr_cooling_down_for(room_name)
     if elapsed:
         return f"@{user_name} just did a recap {elapsed}s ago, scroll up"
+    if room_name in _TLDR_PENDING:
+        return f"@{user_name} already working on a recap"
+    _TLDR_PENDING.add(room_name)
+    try:
+        return await _summarize_room(room_name, user_name)
+    finally:
+        _TLDR_PENDING.discard(room_name)
+
+
+async def _summarize_room(room_name: str, user_name: str) -> Optional[str]:
     lines = await _fetch_recent_chat_lines(room_name, TLDR_MAX_MESSAGES)
     if lines is None:
         return emojize(f":warning: couldn't read the chat logs, sry @{user_name} :warning:", language="en")
     window = select_tldr_window(lines, user_name)
     if not window:
         return f"@{user_name} nothing to recap, it's been dead in here"
-    _TLDR_LAST_RUN[room_name] = time.monotonic()
     LOGGER.info(f"Recapping {len(window)} messages in {room_name} for @{user_name}")
-    summary = await ask_llm(_TLDR_PROMPT.format(transcript=build_transcript(window)), user_name, room_name)
+    summary = await ask_llm(_TLDR_PROMPT.format(transcript=build_transcript(window)), user_name, room_name, silent_failure=True)
     if not summary:
         # A failed request shouldn't cost the room its next attempt.
-        _TLDR_LAST_RUN.pop(room_name, None)
         return None
+    _TLDR_LAST_RUN[room_name] = time.monotonic()
     return f"@{user_name} here's what u missed:{summary}"
 
 
@@ -224,11 +237,23 @@ async def chat_wrapped(room_name: str, user_name: str, args: Optional[str] = Non
     year_start = datetime(datetime.now(timezone.utc).year, 1, 1)
     try:
         if target.lower() == "room":
-            return await _room_wrapped(room_name, user_name, year_start)
+            cached = _ROOM_WRAPPED_CACHE.get(room_name)
+            if cached and cached[0] == year_start.year and cached[1] > time.monotonic():
+                return cached[2]
+            result = await _room_wrapped(room_name, user_name, year_start)
+            if not result.startswith("@"):
+                _ROOM_WRAPPED_CACHE[room_name] = (year_start.year, time.monotonic() + WRAPPED_CACHE_SECONDS, result)
+            return result
         return await _user_wrapped(room_name, user_name, target or user_name, year_start)
     except SQLAlchemyError as e:
         LOGGER.error(f"SQLAlchemyError building wrapped for {target or user_name} in {room_name}: {e}")
         return emojize(f":warning: couldn't read the chat logs, sry @{user_name} :warning:", language="en")
+
+
+def _wrapped_filters(room_name: str, since: datetime) -> tuple:
+    """Count the same speakers and lines in every wrapped statistic."""
+    return (Chat.room == room_name, Chat.created_at >= since, func.lower(Chat.username).not_in(_BOT_NAMES),
+            func.ltrim(Chat.message).not_like("!%"))
 
 
 async def _user_wrapped(room_name: str, user_name: str, target: str, year_start: datetime) -> str:
@@ -249,23 +274,23 @@ async def _user_wrapped(room_name: str, user_name: str, target: str, year_start:
         if match is None:
             return f"@{user_name} no chats from {escape(target)} in here this year"
         count = dict(leaderboard)[match]
-        user_filter = (Chat.room == room_name, Chat.username == match)
+        user_filter = (*_wrapped_filters(room_name, year_start), Chat.username == match)
         hours = await db.execute(
             select(func.hour(Chat.created_at), func.count())
-            .where(*user_filter, Chat.created_at >= year_start, Chat.message.not_like("!%"))
+            .where(*user_filter)
             .group_by(func.hour(Chat.created_at))
         )
-        first_seen = await db.scalar(select(func.min(Chat.created_at)).where(*user_filter))
+        first_seen = await db.scalar(select(func.min(Chat.created_at)).where(Chat.room == room_name, Chat.username == match))
         messages = await db.scalars(
             select(Chat.message)
-            .where(*user_filter, Chat.created_at >= year_start)
+            .where(*user_filter)
             .order_by(Chat.id.desc())
             .limit(WRAPPED_MAX_SCANNED_MESSAGES)
         )
         message_list = list(messages)
     tz_name = await get_preferred_timezone(room_name, user_name)
     busiest_hour = busiest_local_hour(hours.all(), tz_name)
-    words, mentions = count_words_and_mentions(message_list, exclude_mentions={match})
+    words, mentions = await asyncio.to_thread(count_words_and_mentions, message_list, exclude_mentions={match})
     lines = [
         f":wrapped_gift: <b>{escape(match)}'s {year_start.year} wrapped</b>",
         f":speech_balloon: {count:,} messages (#{ranked.index(match) + 1} in the room)",
@@ -299,7 +324,7 @@ async def _room_wrapped(room_name: str, user_name: str, year_start: datetime) ->
         busiest_day = (
             await db.execute(
                 select(day, func.count())
-                .where(Chat.room == room_name, Chat.created_at >= year_start)
+                .where(*_wrapped_filters(room_name, year_start))
                 .group_by(day)
                 .order_by(func.count().desc())
                 .limit(1)
@@ -307,12 +332,12 @@ async def _room_wrapped(room_name: str, user_name: str, year_start: datetime) ->
         ).first()
         messages = await db.scalars(
             select(Chat.message)
-            .where(Chat.room == room_name, Chat.created_at >= year_start)
+            .where(*_wrapped_filters(room_name, year_start))
             .order_by(Chat.id.desc())
             .limit(WRAPPED_MAX_SCANNED_MESSAGES)
         )
         message_list = list(messages)
-    words, _ = count_words_and_mentions(message_list)
+    words, _ = await asyncio.to_thread(count_words_and_mentions, message_list)
     total = sum(count for _, count in leaderboard)
     top_chatters = ", ".join(f"{escape(name)} ({count:,})" for name, count in leaderboard[:WRAPPED_TOP_CHATTERS])
     lines = [
@@ -340,7 +365,7 @@ async def _fetch_chatter_counts(db, room_name: str, since: datetime) -> List[Tup
     count = func.count().label("count")
     result = await db.execute(
         select(Chat.username, count)
-        .where(Chat.room == room_name, Chat.created_at >= since, Chat.message.not_like("!%"))
+        .where(*_wrapped_filters(room_name, since))
         .group_by(Chat.username)
         .order_by(count.desc())
     )

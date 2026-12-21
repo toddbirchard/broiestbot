@@ -62,7 +62,7 @@ async def generate_llm_response(user_name: str, room_name: str, history, chat_me
     return await _guarded_llm_call(user_name, respond)
 
 
-async def ask_llm(prompt: str, user_name: str, room_name: str) -> Optional[str]:
+async def ask_llm(prompt: str, user_name: str, room_name: str, *, silent_failure: bool = False) -> Optional[str]:
     """
     Send the LLM a single synthetic prompt, rather than the room's chat history.
 
@@ -80,10 +80,11 @@ async def ask_llm(prompt: str, user_name: str, room_name: str) -> Optional[str]:
     return await _guarded_llm_call(
         user_name,
         lambda: llm_client.generate_response([{"role": "user", "content": prompt}], room_name=room_name),
+        silent_failure=silent_failure,
     )
 
 
-async def _guarded_llm_call(user_name: str, request: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+async def _guarded_llm_call(user_name: str, request: Callable[[], Awaitable[Optional[str]]], *, silent_failure: bool = False) -> Optional[str]:
     """
     Run an LLM request, turning each kind of failure into the reply (or silence) it deserves.
 
@@ -100,16 +101,16 @@ async def _guarded_llm_call(user_name: str, request: Callable[[], Awaitable[Opti
         return await request()
     except LLMRefusalError as e:
         LOGGER.warning(f"LLM declined to respond: {e}")
-        return f"@{user_name} nah bro, i ain't touching that one."
+        return None if silent_failure else f"@{user_name} nah bro, i ain't touching that one."
     except llm_client.RATE_LIMIT_ERROR as e:
         LOGGER.warning(f"LLM rate limit exceeded: {e}")
-        return f"sry @{user_name}, brough is too cheap to pay for bert, lmao."
+        return None if silent_failure else f"sry @{user_name}, brough is too cheap to pay for bert, lmao."
     except llm_client.BAD_REQUEST_ERROR as e:
         LOGGER.error(f"LLM rejected request as malformed: {e}")
     except llm_client.API_ERROR as e:
         LOGGER.error(f"LLM API error: {e}")
-        return "i am trash, sry m8"
+        return None if silent_failure else "i am trash, sry m8"
     except Exception as e:
         LOGGER.error(f"Error generating LLM response: {e}")
-        return "😵🤖 omg i died 🤖😵"
+        return None if silent_failure else "😵🤖 omg i died 🤖😵"
     return None

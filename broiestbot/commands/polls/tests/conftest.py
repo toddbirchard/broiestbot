@@ -12,6 +12,21 @@ class FakePipeline:
         self._redis = redis
         self._calls: List[Tuple[str, tuple, dict]] = []
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self._calls.clear()
+
+    def watch(self, key):
+        self._watched = key, self._redis.get(key)
+
+    def get(self, key):
+        return self._redis.get(key)
+
+    def multi(self):
+        pass
+
     def __getattr__(self, name: str):
         def queue(*args, **kwargs) -> "FakePipeline":
             self._calls.append((name, args, kwargs))
@@ -20,6 +35,11 @@ class FakePipeline:
         return queue
 
     def execute(self) -> List[Any]:
+        from redis.exceptions import WatchError
+        key, value = self._watched
+        if self._redis.get(key) != value:
+            self._calls.clear()
+            raise WatchError()
         results = [getattr(self._redis, name)(*args, **kwargs) for name, args, kwargs in self._calls]
         self._calls = []
         return results

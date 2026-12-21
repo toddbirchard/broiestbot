@@ -307,6 +307,7 @@ async def request_league_team_ids(league_id: int, season: int) -> List[int]:
     try:
         params = {"league": league_id, "season": season}
         session = await get_http_session()
+        await wait_for_footy_request_slot()
         async with session.get(FOOTY_TEAMS_ENDPOINT, headers=FOOTY_HTTP_HEADERS, params=params) as resp:
             teams = (await resp.json(content_type=None)).get("response")
         if not teams:

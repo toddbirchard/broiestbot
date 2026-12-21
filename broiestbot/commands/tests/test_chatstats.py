@@ -216,3 +216,15 @@ def test_busiest_hour_without_data():
 @pytest.mark.parametrize("hour, expected", [(0, "12am"), (9, "9am"), (12, "12pm"), (21, "9pm")])
 def test_format_hour(hour, expected):
     assert format_hour(hour) == expected
+
+
+def test_simultaneous_recaps_share_room_budget():
+    async def read(*args):
+        await asyncio.sleep(0)
+        return _lines(10)
+    async def run():
+        await asyncio.gather(*(tldr_recap("room",str(i)) for i in range(5)),tldr_recap("another","todd"))
+    with patch.object(chatstats,"_fetch_recent_chat_lines",read), patch.object(chatstats,"ask_llm",AsyncMock(return_value="ok")) as ask:
+        asyncio.run(run())
+        assert ask.await_count == 2
+        assert not chatstats._TLDR_PENDING

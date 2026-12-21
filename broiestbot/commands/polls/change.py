@@ -2,11 +2,8 @@
 
 A poll lives in two Redis keys per room:
 
-- `changeorstay:<room>:open` — exists while the poll is open. It is claimed with `SET NX`, so
-  exactly one vote is ever told it started the poll (and so exactly one closing timer is
-  scheduled), and its value is the epoch second voting ends, which the countdowns read.
-- `changeorstay:<room>` — a hash of voter -> vote. `HSETNX` makes "one vote per user" atomic,
-  where the old read-modify-write of comma-joined names could drop concurrent votes.
+- A watched deadline identifies the active poll. A transaction opens it and installs the first vote.
+- A hash stores one vote per user. A stale timer cannot close a newer poll.
 
 Closing is driven by the bot, not by Redis: the vote which starts a poll tells `Bot` to schedule
 `close_change_poll` `CHANGE_POLL_DURATION` seconds later, which reads and deletes both keys in one
@@ -19,7 +16,7 @@ from typing import Dict, List, Optional, Tuple, cast
 
 from emoji import emojize
 from logger import LOGGER
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, WatchError
 
 from clients import r
 from config import (
@@ -39,7 +36,7 @@ def open_key(room_name: str) -> str:
     return f"{poll_key(room_name)}:open"
 
 
-def change_or_stay_vote(user_name: str, vote: str, room_name: str) -> Tuple[str, bool]:
+def change_or_stay_vote(user_name: str, vote: str, room_name: str) -> Tuple[str, Optional[int]]:
     """
     Conduct a room-wide vote whether to 'change or stay'.
     Each user may cast a single vote, with the results posted once the poll closes.
@@ -48,11 +45,13 @@ def change_or_stay_vote(user_name: str, vote: str, room_name: str) -> Tuple[str,
     :param str vote: User's submitted vote (either 'change' or 'stay').
     :param str room_name: Chatango room the vote was cast in.
 
-    :returns: Tuple[str, bool] The reply to post, and whether this vote opened a new poll — in
+    :returns: The reply and the deadline if this vote opened a new poll, in
         which case the caller must schedule `close_change_poll` to post its results.
     """
     try:
-        started, accepted = submit_user_vote(user_name, vote, room_name)
+        deadline, accepted = submit_user_vote(user_name, vote, room_name)
+        if accepted is None:
+            return f"@{user_name} voting has ended, waiting for results", None
         if not accepted:
             return (
                 emojize(
@@ -60,49 +59,56 @@ def change_or_stay_vote(user_name: str, vote: str, room_name: str) -> Tuple[str,
                     :hourglass_not_done: Voting ends in <i>{time_remaining(room_name)} seconds</i>.",
                     language="en",
                 ),
-                False,
+                None,
             )
-        return poll_announcement(user_name, vote, room_name, started), started
+        try:
+            return poll_announcement(user_name, vote, room_name, deadline is not None), deadline
+        except RedisError:
+            # A failed tally read must not lose the only closing timer.
+            LOGGER.warning(f"Could not read poll standings in {room_name}")
+            return f"@{user_name} vote recorded", deadline
     except RedisError as e:
         LOGGER.exception(f"RedisError while saving 'change or stay' vote from @{user_name}: {e}")
         return (
             emojize(f":warning: my b @{user_name}, broughbert is strugglin with polls atm :warning:", language="en"),
-            False,
+            None,
         )
     except Exception as e:
         LOGGER.exception(f"Unexpected error while saving 'change or stay' vote from @{user_name}: {e}")
         return (
             emojize(f":warning: my b @{user_name}, broughbert just broke like a littol BITCH :warning:", language="en"),
-            False,
+            None,
         )
 
 
-def submit_user_vote(user_name: str, vote: str, room_name: str) -> Tuple[bool, bool]:
-    """
-    Add a user's vote to the room's poll, opening a new poll if none is live.
+def submit_user_vote(user_name: str, vote: str, room_name: str) -> Tuple[Optional[int], Optional[bool]]:
+    """Atomically open a poll or vote in the same poll we observed.
 
-    :param str user_name: Name of user submitting a vote.
-    :param str vote: User's submitted vote (either 'change' or 'stay').
-    :param str room_name: Chatango room the vote was cast in.
-
-    :raises RedisError: If Redis can't be reached; the caller answers in chat.
-
-    :returns: Tuple[bool, bool] Whether this vote opened the poll, and whether it was counted
-        (False when the user had already voted).
+    :returns: Deadline for the opener only, and acceptance (None if voting has ended).
     """
     ttl = CHANGE_POLL_DURATION + CHANGE_POLL_EXPIRY_GRACE
-    ends_at = int(time()) + CHANGE_POLL_DURATION
-    started = bool(r.set(open_key(room_name), ends_at, nx=True, ex=ttl))
-    if started:
-        # Clear any votes left behind by a poll which was never closed (e.g. a restart mid-poll),
-        # so they can't leak into this one.
-        pipe = r.pipeline(transaction=True)
-        pipe.delete(poll_key(room_name))
-        pipe.hsetnx(poll_key(room_name), user_name, vote)
-        pipe.expire(poll_key(room_name), ttl)
-        pipe.execute()
-        return True, True
-    return False, bool(r.hsetnx(poll_key(room_name), user_name, vote))
+    marker, votes = open_key(room_name), poll_key(room_name)
+    with r.pipeline() as pipe:
+        while True:
+            try:
+                pipe.watch(marker)
+                current = pipe.get(marker)
+                now = int(time())
+                if current is not None and int(current) <= now:
+                    return None, None
+                pipe.multi()
+                if current is None:
+                    deadline = now + CHANGE_POLL_DURATION
+                    pipe.set(marker, deadline, ex=ttl)
+                    pipe.delete(votes)
+                    pipe.hsetnx(votes, user_name, vote)
+                    pipe.expire(votes, ttl)
+                    pipe.execute()
+                    return deadline, True
+                pipe.hsetnx(votes, user_name, vote)
+                return None, bool(pipe.execute()[0])
+            except WatchError:
+                continue
 
 
 def time_remaining(room_name: str) -> int:
@@ -201,7 +207,7 @@ def poll_announcement(user_name: str, vote: str, room_name: str, started: bool) 
     return emojize(response, language="en")
 
 
-def close_change_poll(room_name: str) -> Optional[str]:
+def close_change_poll(room_name: str, deadline: Optional[int] = None) -> Optional[str]:
     """
     Close the room's poll and render its results.
 
@@ -213,10 +219,18 @@ def close_change_poll(room_name: str) -> Optional[str]:
 
     :returns: Optional[str] The results to post, or None if the poll held no votes.
     """
-    pipe = r.pipeline(transaction=True)
-    pipe.hgetall(poll_key(room_name))
-    pipe.delete(poll_key(room_name), open_key(room_name))
-    votes, _ = pipe.execute()
+    with r.pipeline() as pipe:
+        try:
+            pipe.watch(open_key(room_name))
+            current = pipe.get(open_key(room_name))
+            if current is None or (deadline is not None and int(current) != deadline):
+                return None
+            pipe.multi()
+            pipe.hgetall(poll_key(room_name))
+            pipe.delete(poll_key(room_name), open_key(room_name))
+            votes, _ = pipe.execute()
+        except WatchError:
+            return None
     if not votes:
         return None
     return completed_poll_results(*split_votes(cast(Dict[str, str], votes)))

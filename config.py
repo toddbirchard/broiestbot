@@ -1383,6 +1383,7 @@ TLDR_MAX_CHARS = 12000
 TLDR_COOLDOWN_SECONDS = 120
 
 # `!wrapped` reads every message of the window for word counts; a room-wide card caps how many.
+WRAPPED_CACHE_SECONDS = 60
 WRAPPED_MAX_SCANNED_MESSAGES = 20000
 WRAPPED_TOP_WORDS = 5
 WRAPPED_TOP_CHATTERS = 5
