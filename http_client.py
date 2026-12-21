@@ -4,6 +4,7 @@ import asyncio
 from typing import Optional
 
 import aiohttp
+from logger import LOGGER
 
 from config import HTTP_REQUEST_TIMEOUT
 
@@ -28,8 +29,31 @@ async def get_http_session() -> aiohttp.ClientSession:
                 _session = aiohttp.ClientSession(
                     timeout=aiohttp.ClientTimeout(total=HTTP_REQUEST_TIMEOUT),
                     raise_for_status=False,
+                    trace_configs=[_usage_trace_config()],
                 )
     return _session
+
+
+async def _count_request(_session, _context, params: aiohttp.TraceRequestStartParams) -> None:
+    """Count every request against its host's daily usage."""
+    try:
+        # Imported here: `broiestbot.data` pulls in the DB layer, which needn't load with this module.
+        from broiestbot.data.usage import count_http_request
+
+        count_http_request(params.url.host)
+    except Exception as e:
+        LOGGER.warning(f"Failed to count HTTP request to {params.url.host}: {e!r}")
+
+
+def _usage_trace_config() -> aiohttp.TraceConfig:
+    """
+    Build the trace config which counts each outbound request for `!apiusage`.
+
+    :returns: aiohttp.TraceConfig
+    """
+    trace_config = aiohttp.TraceConfig()
+    trace_config.on_request_start.append(_count_request)
+    return trace_config
 
 
 def request_timeout(seconds: float) -> aiohttp.ClientTimeout:

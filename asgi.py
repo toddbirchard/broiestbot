@@ -5,10 +5,13 @@ from typing import List, Optional
 
 from http_client import close_http_session
 from logger import LOGGER
+from redis_client import close_async_redis
 
 from broiestbot.bot import Bot
 from broiestbot.commands import close_redgifs_client
+from broiestbot.data.maintenance import run_redis_maintenance
 from broiestbot.data.triggers import trigger_cache
+from broiestbot.data.usage import flush_http_usage
 from clients import llm_client
 from config import (
     BOT_RESTART_DELAY,
@@ -20,6 +23,7 @@ from config import (
 from database import close_db, init_db
 
 _bot_task: Optional[asyncio.Task] = None
+_maintenance_task: Optional[asyncio.Task] = None
 _bot: Optional[Bot] = None
 
 
@@ -58,7 +62,7 @@ async def app(scope, receive, send) -> None:
 
 
 async def _handle_lifespan(receive, send) -> None:
-    global _bot_task
+    global _bot_task, _maintenance_task
     while True:
         message = await receive()
         if message["type"] == "lifespan.startup":
@@ -70,15 +74,19 @@ async def _handle_lifespan(receive, send) -> None:
             await init_db()
             await trigger_cache.warm()
             _bot_task = asyncio.create_task(_run_bot(rooms))
+            _maintenance_task = asyncio.create_task(run_redis_maintenance())
             await send({"type": "lifespan.startup.complete"})
         elif message["type"] == "lifespan.shutdown":
-            if _bot_task and not _bot_task.done():
-                _bot_task.cancel()
-                try:
-                    await _bot_task
-                except asyncio.CancelledError:
-                    pass
+            for task in (_bot_task, _maintenance_task):
+                if task and not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
             await close_http_session()
+            await flush_http_usage()
+            await close_async_redis()
             await llm_client.close()
             await close_redgifs_client()
             await close_db()

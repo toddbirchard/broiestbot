@@ -17,6 +17,7 @@ from logger import LOGGER
 from sqlalchemy import bindparam, case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from broiestbot.data.shared_cache import cache_get, cache_set
 from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     FOOTY_FIXTURES_ENDPOINT,
@@ -225,12 +226,19 @@ async def _refresh_leagues() -> Optional[List[dict]]:
     now = time.monotonic()
     missing = [key for key in league_ids if key not in _UPCOMING_CACHE or _UPCOMING_CACHE[key][0] <= now]
     if missing:
+        shared = await asyncio.gather(*(cache_get(f"predictions:league:{key}") for key in missing))
+        for key, entry in zip(list(missing), shared):
+            if entry is not None and isinstance(entry[0], list):
+                _UPCOMING_CACHE[key] = time.monotonic() + entry[1], entry[0]
+                missing.remove(key)
+    if missing:
         results = await gather_limited(footy_request_limiter(), (_fetch_league_fixtures(key) for key in missing))
         for key, result in zip(missing, results):
             if result is None:
                 _UPCOMING_CACHE.pop(key, None)
             else:
                 _UPCOMING_CACHE[key] = time.monotonic() + PREDICTION_FIXTURE_CACHE_TTL, result
+                await cache_set(f"predictions:league:{key}", result, PREDICTION_FIXTURE_CACHE_TTL)
     available = [_UPCOMING_CACHE[key][1] for key in league_ids if key in _UPCOMING_CACHE]
     return [fixture for league in available for fixture in league] if available else None
 

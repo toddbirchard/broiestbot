@@ -174,6 +174,52 @@ REDIS_USERNAME = getenv("REDIS_USERNAME")
 REDIS_PASSWORD = getenv("REDIS_PASSWORD")
 REDIS_PORT = int(getenv("REDIS_PORT", "6379"))
 REDIS_DB = int(getenv("REDIS_DB") or 0)
+# The instance is a free tier capped at 30MB, so everything below either expires or is capped.
+# Seconds a single Redis call may take before it counts as a failure. Redis is never on a reply's
+# critical path for long: a slow instance costs at most this, then `REDIS_FAILURE_COOLDOWN`.
+REDIS_SOCKET_TIMEOUT = 2
+# After any failed call, Redis is skipped entirely for this many seconds rather than retried on
+# every chat message.
+REDIS_FAILURE_COOLDOWN = 60
+# Seconds between maintenance ticks: a heartbeat write plus flushing buffered HTTP usage counts.
+REDIS_MAINTENANCE_INTERVAL = 60
+REDIS_HEARTBEAT_KEY = "broiestbot:heartbeat"
+# Shared cache entries larger than this are kept in-process only.
+REDIS_CACHE_MAX_VALUE_BYTES = 1024 * 1024
+# Days a per-day count of outbound HTTP requests per host (`!apiusage`) is kept.
+HTTP_USAGE_RETENTION_DAYS = 8
+# Friendly labels for hosts `!apiusage` reports on; any other host is shown as-is.
+HTTP_USAGE_HOST_LABELS = {
+    "api-football-v1.p.rapidapi.com": "API-Football",
+    "v1.mma.api-sports.io": "API-Sports MMA",
+    "hyprace-api.p.rapidapi.com": "Hyprace F1",
+    "sumo-api.com": "Sumo API",
+}
+HTTP_USAGE_DISPLAY_LIMIT = 10
+
+# Activity: `!seen` & `!yappers`
+# -------------------------------------------------
+# Seconds a user's last-seen record outlives their last message in a room.
+SEEN_TTL = 30 * 24 * 60 * 60
+# Characters of a user's last message kept for `!seen`.
+SEEN_SNIPPET_LENGTH = 120
+# Days of per-room daily message counts kept for `!yappers` (the longest window is a week).
+YAPPERS_RETENTION_DAYS = 8
+YAPPERS_WEEK_DAYS = 7
+YAPPERS_LIMIT = 10
+
+# Reminders: `!remindme`
+# -------------------------------------------------
+# Seconds between checks for reminders that have come due.
+REMINDER_POLL_INTERVAL = 15
+REMINDER_MIN_DELAY = 60
+REMINDER_MAX_DELAY = 30 * 24 * 60 * 60
+REMINDER_MAX_PER_USER = 5
+REMINDER_MAX_PER_ROOM = 200
+REMINDER_MAX_LENGTH = 200
+# Days a room's reminder set outlives its latest reminder, so a room the bot leaves for good
+# doesn't hold its reminders forever.
+REMINDER_KEY_GRACE_DAYS = 7
 
 # Change-or-stay polls
 # -------------------------------------------------
@@ -1156,6 +1202,9 @@ SUMO_HEAD_TO_HEAD_CACHE_TTL = 6 * 60 * 60
 # only the top N remaining bouts of the day — the full card is too dense for all of them.
 SUMO_DETAILED_BOUT_COUNT = 5
 SUMO_RIKISHI_PROFILE_CACHE_TTL = 24 * 60 * 60
+# A finished basho's records never change, but the next basho replaces it two months later, so the
+# Redis copy (unlike the in-process one) is given a TTL that outlasts the gap and then frees itself.
+SUMO_LAST_BASHO_SHARED_CACHE_TTL = 70 * 24 * 60 * 60
 
 # Formula 1 (Hyprace API)
 # -------------------------------------------------

@@ -2,7 +2,9 @@
 
 from typing import Optional
 
+from .activity import seen_user, yappers
 from .afterdark import close_redgifs_client, fetch_redgifs_gif, get_redgifs_gif
+from .apiusage import api_usage
 from .chatstats import chat_wrapped, tldr_recap
 from .combat import boxing_card, fighter_lookup, mma_card
 from .definitions import (
@@ -80,6 +82,11 @@ from .polls import (
     tovala_counter,
 )
 from .previews import generate_link_preview, generate_twitter_preview
+from .reminders import (
+    create_reminder,
+    format_reminder,
+    pop_due_reminders,
+)
 from .sumo import today_sumo_matches, upcoming_sumo_matches
 from .television import next_tv_episode
 from .tuner import get_current_show, tuner

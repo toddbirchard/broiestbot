@@ -16,6 +16,7 @@ from emoji import emojize
 from http_client import get_http_session
 from logger import LOGGER
 
+from broiestbot.data.shared_cache import cache_get, cache_set
 from broiestbot.data.timezones import get_preferred_timezone
 from config import (
     API_SPORTS_KEY,
@@ -105,11 +106,18 @@ async def fetch_season_fights(season: int) -> Optional[List[dict]]:
     cached = _SEASON_CACHE.get(season)
     if cached and cached[0] > time.monotonic():
         return cached[1]
+    # The free plan allows 100 requests a day, so a season fetched before a restart is reused.
+    shared = await cache_get(f"mma:season:{season}")
+    if shared is not None:
+        fights, ttl = shared
+        _SEASON_CACHE[season] = (time.monotonic() + ttl, fights)
+        return fights
     body = await _get_json(MMA_FIGHTS_ENDPOINT, {"season": season})
     if body is None:
         return None
     fights = body.get("response") or []
     _SEASON_CACHE[season] = (time.monotonic() + MMA_CACHE_TTL, fights)
+    await cache_set(f"mma:season:{season}", fights, MMA_CACHE_TTL)
     return fights
 
 

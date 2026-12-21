@@ -105,6 +105,7 @@ Every chat message runs through `on_message`, so the work it does per message is
 - **`database/models.py`** — ORM models: `Command`, `Phrase`, `Chat`, `ChatangoUser`, `Weather`, `PollResult`, `Sport`, `League`.
 - **`config.py`** — All configuration and constants loaded from `.env`. Includes hundreds of league/team IDs and API endpoints. Import constants from here; never hardcode them.
 - **`http_client.py`** — Shared `aiohttp` session (`get_http_session`, `request_timeout`, `close_http_session`) used by every HTTP-backed command.
+- **`redis_client.py`** — Shared async Redis client (`get_async_redis`, `close_async_redis`) with a circuit breaker; see "Redis" below.
 
 Tests live beside the code they cover (`broiestbot/commands/<domain>/tests/`), with DB-level tests in the top-level `tests/`. Async code is driven with `asyncio.run(...)` rather than a pytest asyncio plugin; `tests/aiohttp_mocks.py` provides `patch_http_session` / `FakeResponse` for faking a command module's HTTP calls.
 
@@ -326,11 +327,54 @@ happens to fail; a comparison missing either side is simply omitted rather than 
 - **Last basho's record** comes from the *previous* basho's banzuke (`_previous_basho_id` steps
   back two months, wrapping January to November). Both Makuuchi and Juryo are checked so a
   recently promoted or demoted rikishi is still found. A finished basho's results never change, so
-  this is cached in-process for the life of the process — but only on a successful (non-empty)
+  this is cached in-process for the life of the process (and in Redis for
+  `SUMO_LAST_BASHO_SHARED_CACHE_TTL`, to survive restarts) — but only on a successful (non-empty)
   fetch, so one failed request doesn't poison the cache permanently.
 - **Last meeting** rides along on the head-to-head fetch already made for the inline series badge
   (`fetch_head_to_head`'s `lastMeeting`, the newest entry in that endpoint's `matches` list) rather
   than costing a second request.
+
+### Redis
+
+The Redis instance is a **free tier capped at 30MB**, and is lost if it goes unused, so the bot keeps it busy
+on purpose. Everything written to it either expires or is capped. There are two clients:
+`clients.r` (sync, for `to_thread` handlers like `polls/`) and `redis_client.get_async_redis()` for
+code on the event loop.
+
+- **Redis is optional, never critical.** `get_async_redis()` returns None when `REDIS_HOST` is unset,
+  and also for `REDIS_FAILURE_COOLDOWN` seconds after any failed call (`mark_redis_failure`), so an
+  outage costs one `REDIS_SOCKET_TIMEOUT` and then nothing. Every caller treats None or an exception
+  as "feature unavailable": caches miss, counts are kept for later, and commands answer
+  `REDIS_UNAVAILABLE_RESPONSE`.
+- **Heartbeat & maintenance.** `asgi.py` runs `data/maintenance.py:run_redis_maintenance` beside the
+  bot. Every `REDIS_MAINTENANCE_INTERVAL` it writes `broiestbot:heartbeat` and flushes HTTP usage
+  counts. The heartbeat alone keeps the instance in use on a quiet day.
+- **Shared cache tier.** `data/shared_cache.py` (`cache_get` / `cache_set`, JSON under `cache:*` with a
+  TTL) is a *second* tier behind the in-process caches of MMA seasons, LLM fight cards, footy league
+  rosters, prediction fixtures, and sumo head-to-heads, profiles and last-basho records. A restart no
+  longer re-spends API quota. The in-process dicts stay the first tier, so their tests are unchanged.
+  JSON turns int dict keys into strings, so convert back on read (see `fetch_last_basho_records`).
+  Values over `REDIS_CACHE_MAX_VALUE_BYTES` stay in-process only.
+- **`!apiusage`.** A trace hook on the shared `aiohttp` session counts every outbound request per host
+  in-process (`data/usage.py`). The counts are flushed to `usage:http:<UTC date>` hashes, which are
+  kept for `HTTP_USAGE_RETENTION_DAYS`. Days are UTC because API-Sports and RapidAPI quotas reset then.
+  Requests that bypass `get_http_session()` (blocking SDKs) aren't counted.
+- **`!seen <user>` / `!yappers [week]`.** `_persist_message` also runs `data/activity.py:record_activity`.
+  It writes `seen:<room>:<user>` (time plus a snippet, expiring after `SEEN_TTL`) and increments
+  `yappers:<room>:<US Eastern date>`, which is kept for `YAPPERS_RETENTION_DAYS`. Keys are per room, so
+  `!seen` never reveals what someone said in another room. Anons (whose names change) and bots aren't
+  tracked. `!commands` update last-seen but don't count as chatter.
+- **`!remindme <when> <text>`.** Reminders live in `reminders:<room>` sorted sets scored by due time
+  (`commands/reminders.py`). `!remindme` with no arguments lists your pending ones. `Bot.on_started`
+  starts `_deliver_reminders`, which polls the rooms this client has joined every
+  `REMINDER_POLL_INTERVAL` and claims each due reminder with `ZREM` before posting it. That gives
+  exactly-once delivery even with two bots on one instance, and a dev bot never takes a production
+  room's reminders. Reminders that came due during downtime are delivered late, and say so.
+  Delays run from `REMINDER_MIN_DELAY` to `REMINDER_MAX_DELAY`, with `REMINDER_MAX_PER_USER` pending
+  per user in a room.
+
+Tests never reach a real Redis: the root conftest blanks `REDIS_HOST`, and the `fake_async_redis`
+fixture installs `tests/fake_redis.py:FakeAsyncRedis` as the async client.
 
 ### Change-or-Stay Polls
 

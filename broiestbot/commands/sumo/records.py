@@ -8,11 +8,13 @@ from aiohttp import ClientError
 from http_client import get_http_session
 from logger import LOGGER
 
+from broiestbot.data.shared_cache import cache_get, cache_set
 from config import (
     SUMO_API_BASE_URL,
     SUMO_DIVISION,
     SUMO_HEAD_TO_HEAD_CACHE_TTL,
     SUMO_JURYO_DIVISION,
+    SUMO_LAST_BASHO_SHARED_CACHE_TTL,
     SUMO_MAX_CONCURRENT_REQUESTS,
     SUMO_RIKISHI_PROFILE_CACHE_TTL,
 )
@@ -109,6 +111,12 @@ async def fetch_last_basho_records(basho_id: str) -> Dict[int, dict]:
     cached = _LAST_BASHO_RECORDS_CACHE.get(previous_id)
     if cached is not None:
         return cached
+    shared = await cache_get(f"sumo:basho-records:{previous_id}")
+    if shared is not None and shared[0]:
+        # JSON keys are strings; rikishi IDs are ints everywhere else.
+        restored = {int(rikishi_id): record for rikishi_id, record in shared[0].items()}
+        _LAST_BASHO_RECORDS_CACHE[previous_id] = restored
+        return restored
     makuuchi, juryo = await asyncio.gather(
         _fetch_division_banzuke_records(previous_id, SUMO_DIVISION),
         _fetch_division_banzuke_records(previous_id, SUMO_JURYO_DIVISION),
@@ -116,6 +124,7 @@ async def fetch_last_basho_records(basho_id: str) -> Dict[int, dict]:
     merged = {**juryo, **makuuchi}
     if merged:
         _LAST_BASHO_RECORDS_CACHE[previous_id] = merged
+        await cache_set(f"sumo:basho-records:{previous_id}", merged, SUMO_LAST_BASHO_SHARED_CACHE_TTL)
     return merged
 
 
@@ -184,6 +193,11 @@ async def _cached_head_to_head(bout: dict, semaphore: asyncio.Semaphore) -> Opti
     cached = _HEAD_TO_HEAD_CACHE.get(key)
     if cached and cached[0] > time.monotonic():
         return cached[1]
+    shared_key = f"sumo:h2h:{key[0]}:{int(key[1])}"
+    shared = await cache_get(shared_key)
+    if shared is not None and isinstance(shared[0], dict):
+        _HEAD_TO_HEAD_CACHE[key] = (time.monotonic() + shared[1], shared[0])
+        return shared[0]
     async with semaphore:
         summary = await fetch_head_to_head(bout["eastId"], bout["westId"])
     if summary is not None:
@@ -191,6 +205,7 @@ async def _cached_head_to_head(bout: dict, semaphore: asyncio.Semaphore) -> Opti
         for stale_key in [k for k, (expires_at, _) in _HEAD_TO_HEAD_CACHE.items() if expires_at <= now]:
             del _HEAD_TO_HEAD_CACHE[stale_key]
         _HEAD_TO_HEAD_CACHE[key] = (now + SUMO_HEAD_TO_HEAD_CACHE_TTL, summary)
+        await cache_set(shared_key, summary, SUMO_HEAD_TO_HEAD_CACHE_TTL)
     return summary
 
 
@@ -256,6 +271,10 @@ async def _cached_rikishi_profile(rikishi_id: int, semaphore: asyncio.Semaphore)
     cached = _RIKISHI_PROFILE_CACHE.get(rikishi_id)
     if cached and cached[0] > time.monotonic():
         return cached[1]
+    shared = await cache_get(f"sumo:rikishi:{rikishi_id}")
+    if shared is not None and isinstance(shared[0], dict):
+        _RIKISHI_PROFILE_CACHE[rikishi_id] = (time.monotonic() + shared[1], shared[0])
+        return shared[0]
     async with semaphore:
         profile = await fetch_rikishi_profile(rikishi_id)
     if profile is not None:
@@ -263,6 +282,7 @@ async def _cached_rikishi_profile(rikishi_id: int, semaphore: asyncio.Semaphore)
         for stale_id in [k for k, (expires_at, _) in _RIKISHI_PROFILE_CACHE.items() if expires_at <= now]:
             del _RIKISHI_PROFILE_CACHE[stale_id]
         _RIKISHI_PROFILE_CACHE[rikishi_id] = (now + SUMO_RIKISHI_PROFILE_CACHE_TTL, profile)
+        await cache_set(f"sumo:rikishi:{rikishi_id}", profile, SUMO_RIKISHI_PROFILE_CACHE_TTL)
     return profile
 
 
