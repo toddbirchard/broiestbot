@@ -84,7 +84,9 @@ async def ask_llm(prompt: str, user_name: str, room_name: str, *, silent_failure
     )
 
 
-async def _guarded_llm_call(user_name: str, request: Callable[[], Awaitable[Optional[str]]], *, silent_failure: bool = False) -> Optional[str]:
+async def _guarded_llm_call(
+    user_name: str, request: Callable[[], Awaitable[Optional[str]]], *, silent_failure: bool = False
+) -> Optional[str]:
     """
     Run an LLM request, turning each kind of failure into the reply (or silence) it deserves.
 

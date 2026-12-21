@@ -264,3 +264,26 @@ def test_youtube_non_video_link_gets_no_preview(bot, room, message, chat_message
     with patch("broiestbot.commands.previews.get_http_session", session):
         assert asyncio.run(generate_link_preview(chat_message)) is None
     session.assert_not_called()
+
+
+@pytest.mark.parametrize("kind,subs", [("livefixtures", False), ("livefixtureswithsubs", True)])
+def test_substitution_route(bot, kind, subs):
+    with patch("broiestbot.bot.footy_live_fixtures", AsyncMock()) as live:
+        asyncio.run(bot.create_message(kind, None, user_name="user"))
+        live.assert_awaited_once_with("user", subs=subs)
+
+
+def test_ignored_ip_without_username_rules(bot, room, message):
+    with (
+        patch("broiestbot.bot.CHATANGO_IGNORED_IPS", [message.ip]),
+        patch("broiestbot.bot.CHATANGO_IGNORED_USERS", []),
+        patch.object(bot, "_respond_if_bot_command", AsyncMock()) as respond,
+    ):
+        asyncio.run(bot._process_command("!x", room, "user", message))
+        respond.assert_not_awaited()
+
+
+def test_direct_wave_skips_llm(bot, room, message):
+    mocks = dispatch(bot, room, message, "@BroiestBot *waves*")
+    mocks["llm_prompt"].assert_not_awaited()
+    room.send_message.assert_awaited_once_with(f"@{message.user.name} *waves*")

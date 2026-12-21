@@ -77,7 +77,6 @@ def parse_tweet_preview(tweet: dict) -> Optional[str]:
         # Tweet User Info
         tweet_author_name = tweet["user"]["name"]
         tweet_author_username = tweet["user"]["screen_name"]
-        tweet_author_location = tweet["user"]["location"]
         # Tweet Data
         tweet_body = tweet["text"]
         tweet_hashtags = tweet["entities"]["hashtags"]

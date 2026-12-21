@@ -2,12 +2,12 @@
 
 import json
 from datetime import datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
-from threading import Event
 
 import pytest
-from logger import LOGGER, json_formatter, _alert_sink
+from logger import LOGGER, _alert_sink, json_formatter
 
 
 def test_json_line_redacts_credentials(tmp_path):

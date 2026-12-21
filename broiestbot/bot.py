@@ -172,7 +172,9 @@ class Bot(chatango.Client):
                 "bans, message deletion & user IP persistence are disabled there."
             )
 
-    async def _close_change_poll(self, room_name: str, delay: float = CHANGE_POLL_DURATION, deadline: Optional[int] = None) -> None:
+    async def _close_change_poll(
+        self, room_name: str, delay: float = CHANGE_POLL_DURATION, deadline: Optional[int] = None
+    ) -> None:
         """
         Wait out a change-or-stay poll, then close it and post its results to the room.
 
@@ -315,7 +317,7 @@ class Bot(chatango.Client):
         elif cmd_type == "livefixtures" and user_name:
             return await footy_live_fixtures(user_name, subs=False)
         elif cmd_type == "livefixtureswithsubs" and user_name:
-            return await footy_live_fixtures(user_name, subs=False)
+            return await footy_live_fixtures(user_name, subs=True)
         elif cmd_type == "livefixturestats" and room_name and user_name:
             return await footy_stats_for_live_fixtures(room_name, user_name)
         elif cmd_type == "footystats" and room_name and user_name:
@@ -545,6 +547,10 @@ class Bot(chatango.Client):
             await ban_word(room, message, user_name, silent=True)
         elif "https://i.imgur.com/bQJxsBV.png" in chat_message:
             await ban_word(room, message, user_name, silent=True)
+        elif re.fullmatch(
+            rf"@{re.escape(bot_username)}\s+\*waves\*", CHATANGO_QUOTE_REGEX.sub(" ", chat_message).strip(), re.I
+        ):
+            await self._wave_back(room, user_name, bot_username)
         elif self._mentions_bot(chat_message):
             await self._respond_llm_prompt(user_name, room, chat_message)
         elif "idk wtf u did but bot is ded now, thanks" in chat_message:
@@ -596,9 +602,8 @@ class Bot(chatango.Client):
 
         :returns: None
         """
-        if CHATANGO_IGNORED_USERS:
-            if user_name in CHATANGO_IGNORED_USERS or message.ip in CHATANGO_IGNORED_IPS:
-                return ignored_user(user_name, message.ip)
+        if user_name in CHATANGO_IGNORED_USERS or (message.ip and message.ip in CHATANGO_IGNORED_IPS):
+            return ignored_user(user_name, message.ip)
         if chat_message == "!!":
             return
         if re.match(r"^!!.+$", chat_message):
@@ -622,9 +627,7 @@ class Bot(chatango.Client):
 
         :returns: None
         """
-        if f"@{bot_username}" in chat_message and "*waves*" in chat_message:
-            await self._wave_back(room, user_name, bot_username)
-        elif chat_message.endswith("only on aclee"):
+        if chat_message.endswith("only on aclee"):
             await room.send_message("™")
         elif chat_message.lower() == "tm":
             await self._trademark(room, message)

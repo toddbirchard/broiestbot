@@ -10,6 +10,7 @@ class FakePipeline:
 
     def __init__(self, redis: "FakeRedis"):
         self._redis = redis
+        self._watched = (None, None)
         self._calls: List[Tuple[str, tuple, dict]] = []
 
     def __enter__(self):
@@ -36,8 +37,9 @@ class FakePipeline:
 
     def execute(self) -> List[Any]:
         from redis.exceptions import WatchError
+
         key, value = self._watched
-        if self._redis.get(key) != value:
+        if key and self._redis.get(key) != value:
             self._calls.clear()
             raise WatchError()
         results = [getattr(self._redis, name)(*args, **kwargs) for name, args, kwargs in self._calls]
@@ -59,6 +61,9 @@ class FakeRedis:
         values = self.store.setdefault(name, {})
         values[key] = str(int(values.get(key, "0")) + amount)
         return int(values[key])
+
+    def expireat(self, name: str, deadline: int) -> bool:
+        return self.expire(name, deadline)
 
     def expire(self, name: str, seconds: int) -> bool:
         exists = name in self.store or name in self.strings

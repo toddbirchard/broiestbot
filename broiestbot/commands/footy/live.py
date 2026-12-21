@@ -34,16 +34,18 @@ async def footy_live_fixtures(username: str, subs=False) -> str:
     """
     live_fixtures = "\n\n\n"
     limiter = footy_request_limiter()
-    # Leagues are built concurrently, sharing one cap on in-flight requests, then the first six
-    # with live fixtures are kept in config order — the same six the sequential loop picked.
-    leagues = await asyncio.gather(
-        *(
-            footy_live_fixtures_per_league(league_id, league_name, username, subs=subs, limiter=limiter)
-            for league_name, league_id in FOOTY_LIVE_SCORED_LEAGUES.items()
+    # Fetch at most the number of leagues we can still show, preserving config order.
+    pending = list(FOOTY_LIVE_SCORED_LEAGUES.items())
+    slots = 6
+    while pending and slots:
+        batch, pending = pending[:slots], pending[slots:]
+        leagues = await asyncio.gather(
+            *(footy_live_fixtures_per_league(key, name, username, subs=subs, limiter=limiter) for name, key in batch)
         )
-    )
-    for live_league_fixtures in [league for league in leagues if league is not None][:6]:
-        live_fixtures += live_league_fixtures + "\n"
+        for result in leagues:
+            if result:
+                live_fixtures += result + "\n"
+                slots -= 1
     if live_fixtures == "\n\n\n":
         return emojize(":warning: No live fixtures :warning:", language="en")
     return live_fixtures
@@ -87,7 +89,7 @@ async def footy_live_fixtures_per_league(
                     live_fixture_events = parse_events_per_live_fixture(fixture_events_response, subs=subs)
                     if live_fixture_events is not None:
                         live_fixtures += live_fixture_events
-                if i < len(fixtures):
+                if i < len(fixtures) - 1:
                     live_fixtures += "\n\n\n"
             if live_fixtures != "\n\n\n\n":
                 return live_fixtures

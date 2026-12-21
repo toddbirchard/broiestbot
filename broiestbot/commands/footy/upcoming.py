@@ -18,8 +18,8 @@ from config import (
 from .util import (
     abbreviate_team_name,
     check_fixture_start_date,
-    filter_league_fixtures,
     fetch_footy_response,
+    filter_league_fixtures,
     footy_request_limiter,
     gather_limited,
     get_preferred_time_format,
@@ -56,11 +56,12 @@ async def _upcoming(room: str, username: str, limit: int) -> str:
     while leagues and len(lines) < limit:
         take = limit - len(lines)
         batch, leagues = leagues[:take], leagues[take:]
-        results = await gather_limited(limiter, (footy_upcoming_fixtures_per_league(name, key, room, username, tz_name)
-                                                 for name, key in batch))
+        results = await gather_limited(
+            limiter, (footy_upcoming_fixtures_per_league(name, key, room, username, tz_name) for name, key in batch)
+        )
         for (name, _), result in zip(batch, results):
             if result:
-                lines.append(emojize(f"<b>{name}</b>\n",language="en") + result)
+                lines.append(emojize(f"<b>{name}</b>\n", language="en") + result)
     if lines:
         return "\n\n\n" + "\n".join(lines) + "\n"
     return emojize(":warning: Couldn't find any upcoming fixtures :warning:", language="en")
@@ -172,7 +173,9 @@ async def fetch_upcoming_fixtures_by_league(params: dict) -> Optional[List[dict]
     """
     try:
         session = await get_http_session()
-        return await fetch_footy_response(session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "upcoming fixtures")
+        return await fetch_footy_response(
+            session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "upcoming fixtures"
+        )
     except ClientError as e:
         LOGGER.error(f"ClientError while fetching footy fixtures: {e}")
     except Exception as e:

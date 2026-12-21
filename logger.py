@@ -4,9 +4,9 @@ import json
 import re
 from datetime import datetime
 from queue import Full, Queue
+from sys import stdout
 from threading import Thread
 from time import monotonic
-from sys import stdout
 from typing import TYPE_CHECKING, Optional
 
 from loguru import logger
@@ -14,13 +14,13 @@ from loguru import logger
 from config import (
     BASE_DIR,
     ENVIRONMENT,
+    KLIPY_API_KEY,
     SMS_ALERT_COOLDOWN,
     SMS_ALERT_QUEUE_SIZE,
     TWILIO_ACCOUNT_SID,
     TWILIO_AUTH_TOKEN,
     TWILIO_BRO_PHONE_NUMBER,
     TWILIO_SENDER_PHONE,
-    KLIPY_API_KEY,
 )
 
 if TYPE_CHECKING:

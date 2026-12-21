@@ -1,12 +1,15 @@
 """Fetch NBA team standings."""
 
+from datetime import datetime
 from typing import Optional
 
 from aiohttp import ClientError
 from http_client import get_http_session
 from logger import LOGGER
 
-from config import NBA_API_KEY, NBA_BASE_URL, NBA_CONFERENCE_NAMES, NBA_SEASON_YEAR
+from config import NBA_API_KEY, NBA_BASE_URL, NBA_CONFERENCE_NAMES, TIMEZONE_US_EASTERN
+
+from .today import nba_season
 
 
 async def nba_standings() -> Optional[str]:
@@ -20,7 +23,7 @@ async def nba_standings() -> Optional[str]:
         for conference in NBA_CONFERENCE_NAMES:
             params = {
                 "league": "12",
-                "season": NBA_SEASON_YEAR,
+                "season": nba_season(datetime.now(TIMEZONE_US_EASTERN)),
                 "group": conference,
                 "stage": "NBA - Regular Season",
             }

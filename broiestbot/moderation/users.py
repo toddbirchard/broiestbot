@@ -14,7 +14,6 @@ from config import (
     CHATANGO_DADDY_ANON_BAN_ROOMS,
     CHATANGO_EGGSER_USERNAME_WHITELIST,
     CHATANGO_IGNORED_IPS,
-    CHATANGO_IGNORED_USERS,
 )
 
 from .ban import ban_user

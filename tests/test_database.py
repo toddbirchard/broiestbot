@@ -15,7 +15,6 @@ from broiestbot.data.chats import persist_chat_logs
 from broiestbot.data.users import persist_user_data
 from database import Session, init_db
 from database.models import Chat, ChatangoUser
-
 from tests.conftest import TEST_USERNAME_PREFIX
 
 TEST_ROOM = "__pytest_room__"

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import asgi
+
 from broiestbot.bot import Bot
 
 
@@ -61,3 +62,15 @@ def test_restart_after_failure_and_clean_cancel(monkeypatch):
             assert asgi._bot is None
 
     asyncio.run(check())
+
+
+def test_missing_room_fails_before_opening_database():
+    send = AsyncMock()
+    with (
+        patch.object(asgi, "ENVIRONMENT", "test"),
+        patch.object(asgi, "CHATANGO_TEST_ROOM", ""),
+        patch.object(asgi, "init_db", AsyncMock()) as init,
+    ):
+        asyncio.run(asgi._handle_lifespan(AsyncMock(return_value={"type": "lifespan.startup"}), send))
+        init.assert_not_awaited()
+        assert send.await_args.args[0]["type"] == "lifespan.startup.failed"

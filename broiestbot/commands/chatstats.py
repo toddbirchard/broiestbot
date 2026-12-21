@@ -114,7 +114,9 @@ async def _summarize_room(room_name: str, user_name: str) -> Optional[str]:
     if not window:
         return f"@{user_name} nothing to recap, it's been dead in here"
     LOGGER.info(f"Recapping {len(window)} messages in {room_name} for @{user_name}")
-    summary = await ask_llm(_TLDR_PROMPT.format(transcript=build_transcript(window)), user_name, room_name, silent_failure=True)
+    summary = await ask_llm(
+        _TLDR_PROMPT.format(transcript=build_transcript(window)), user_name, room_name, silent_failure=True
+    )
     if not summary:
         # A failed request shouldn't cost the room its next attempt.
         return None
@@ -252,8 +254,12 @@ async def chat_wrapped(room_name: str, user_name: str, args: Optional[str] = Non
 
 def _wrapped_filters(room_name: str, since: datetime) -> tuple:
     """Count the same speakers and lines in every wrapped statistic."""
-    return (Chat.room == room_name, Chat.created_at >= since, func.lower(Chat.username).not_in(_BOT_NAMES),
-            func.ltrim(Chat.message).not_like("!%"))
+    return (
+        Chat.room == room_name,
+        Chat.created_at >= since,
+        func.lower(Chat.username).not_in(_BOT_NAMES),
+        func.ltrim(Chat.message).not_like("!%"),
+    )
 
 
 async def _user_wrapped(room_name: str, user_name: str, target: str, year_start: datetime) -> str:
@@ -276,16 +282,13 @@ async def _user_wrapped(room_name: str, user_name: str, target: str, year_start:
         count = dict(leaderboard)[match]
         user_filter = (*_wrapped_filters(room_name, year_start), Chat.username == match)
         hours = await db.execute(
-            select(func.hour(Chat.created_at), func.count())
-            .where(*user_filter)
-            .group_by(func.hour(Chat.created_at))
+            select(func.hour(Chat.created_at), func.count()).where(*user_filter).group_by(func.hour(Chat.created_at))
         )
-        first_seen = await db.scalar(select(func.min(Chat.created_at)).where(Chat.room == room_name, Chat.username == match))
+        first_seen = await db.scalar(
+            select(func.min(Chat.created_at)).where(Chat.room == room_name, Chat.username == match)
+        )
         messages = await db.scalars(
-            select(Chat.message)
-            .where(*user_filter)
-            .order_by(Chat.id.desc())
-            .limit(WRAPPED_MAX_SCANNED_MESSAGES)
+            select(Chat.message).where(*user_filter).order_by(Chat.id.desc()).limit(WRAPPED_MAX_SCANNED_MESSAGES)
         )
         message_list = list(messages)
     tz_name = await get_preferred_timezone(room_name, user_name)

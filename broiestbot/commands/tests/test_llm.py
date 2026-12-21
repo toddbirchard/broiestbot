@@ -171,3 +171,10 @@ def test_ask_llm_shares_the_error_replies(mock_client):
     assert "too cheap" in _run(ask_llm("summarise this", "todd", "room-a"))
     mock_client.generate_response = AsyncMock(side_effect=FakeBadRequestError("bad"))
     assert _run(ask_llm("summarise this", "todd", "room-a")) is None
+
+
+@patch("broiestbot.commands.llm.llm_client")
+def test_recap_failure_is_not_a_summary(client):
+    _stub_errors(client)
+    client.generate_response = AsyncMock(side_effect=FakeAPIError("unavailable"))
+    assert _run(ask_llm("recap", "todd", "room", silent_failure=True)) is None

@@ -55,7 +55,7 @@ def get_channel_number(channel_name: str) -> Union[int, str]:
         return err_msg
     except Exception as e:
         LOGGER.exception(f"Unexpected error when getting channel number: {e}")
-        return emojize(f":warning: omfg bot just broke wtf did u do :warning:", language="en")
+        return emojize(":warning: omfg bot just broke wtf did u do :warning:", language="en")
 
 
 async def tuner(channel_name: str, username: str, bot_username: str) -> Optional[str]:
@@ -93,7 +93,7 @@ async def tuner(channel_name: str, username: str, bot_username: str) -> Optional
                 await asyncio.sleep(2)
                 on_now = await get_current_show(True, bot_username)
                 return emojize(f":tv: Tuning to {capped}. On now: {on_now}", language="en")
-            return emojize(f":warning: u don't have the poughwer to change da channol :warning:", language="en")
+            return emojize(":warning: u don't have the poughwer to change da channol :warning:", language="en")
     except LookupError as e:
         LOGGER.exception(f"LookupError occurred when fetching tuner channel; defaulting to {channel_name}: {e}")
         # return get_channel_number(channel_name)
@@ -144,7 +144,6 @@ async def get_current_show(detailed: bool, bot_username: str) -> Optional[str]:
             season = json["VideoPlayer.Season"]
             episode = json["VideoPlayer.Episode"]
             episode_name = json["VideoPlayer.EpisodeName"]
-            genre = json["VideoPlayer.Genre"]
             plot = json["VideoPlayer.Plot"]
             icon = json["Pvr.EPGEventIcon"]
             if not detailed:

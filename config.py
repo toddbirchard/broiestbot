@@ -38,6 +38,7 @@ def getenv_bool(key: str) -> bool:
 ENVIRONMENT = getenv("ENVIRONMENT")
 TIMEZONE_US_EASTERN = pytz.timezone("America/New_York")
 HTTP_REQUEST_TIMEOUT = 40
+STREAM_REQUEST_CONCURRENCY = 4
 
 
 # Chatango
@@ -190,6 +191,8 @@ PERSIST_CHAT_DATA = getenv_bool("PERSIST_CHAT_DATA")
 # Google Cloud
 # -------------------------------------------------
 GOOGLE_APPLICATION_CREDENTIALS = "gcloud.json"
+GCS_LIST_TTL = 60
+GCS_LIST_CACHE_SIZE = 32
 GOOGLE_BUCKET_NAME = getenv("GOOGLE_BUCKET_NAME")
 GOOGLE_BUCKET_URL = getenv("GOOGLE_BUCKET_URL")
 
@@ -1138,7 +1141,7 @@ WINTER_OLYMPICS_LEADERBOARD_ENDPOINT = "https://www.espn.com/olympics/winter/202
 NBA_BASE_URL = "https://api-basketball.p.rapidapi.com"
 NBA_API_KEY = getenv("NBA_API_KEY", "")
 NBA_CONFERENCE_NAMES = ["Eastern Conference", "Western Conference"]
-NBA_SEASON_YEAR = "2024-2025"
+NBA_SEASON_YEAR = getenv("NBA_SEASON_YEAR")
 
 # Sumo
 # -------------------------------------------------

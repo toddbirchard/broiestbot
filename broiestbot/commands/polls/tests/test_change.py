@@ -187,9 +187,9 @@ def test_stale_timer_cannot_close_new_poll(redis):
     assert close_change_poll(ROOM, deadline - 1) is None
     assert live_poll_results(ROOM) == (["alice"], [])
     with patch.object(change, "time", return_value=deadline):
-        reply, _ = change_or_stay_vote("bob","stay",ROOM)
+        reply, _ = change_or_stay_vote("bob", "stay", ROOM)
     assert "ended" in reply
-    assert "alice" in close_change_poll(ROOM,deadline)
+    assert "alice" in close_change_poll(ROOM, deadline)
 
 
 def test_racing_openers_keep_both_votes(redis):
@@ -199,10 +199,10 @@ def test_racing_openers_keep_both_votes(redis):
 
     def interleave():
         if redis.get(open_key(ROOM)) is None:
-            assert change_or_stay_vote("bob","stay",ROOM)[1]
+            assert change_or_stay_vote("bob", "stay", ROOM)[1]
         return execute()
 
     first.execute = interleave
-    with patch.object(redis,"pipeline",side_effect=[first,original()]):
-        assert change_or_stay_vote("alice","change",ROOM)[1] is None
-    assert live_poll_results(ROOM) == (["alice"],["bob"])
+    with patch.object(redis, "pipeline", side_effect=[first, original()]):
+        assert change_or_stay_vote("alice", "change", ROOM)[1] is None
+    assert live_poll_results(ROOM) == (["alice"], ["bob"])

@@ -11,6 +11,12 @@ from logger import LOGGER
 from config import NBA_BASE_URL, NBA_SEASON_YEAR, RAPID_API_KEY
 
 
+def nba_season(today: datetime) -> str:
+    """Use the season starting in the second half of the year, unless pinned."""
+    start = today.year if today.month >= 7 else today.year - 1
+    return NBA_SEASON_YEAR or f"{start}-{start + 1}"
+
+
 async def today_nba_games() -> Optional[List[dict]]:
     """
     Fetch all NBA games for the current date.
@@ -19,11 +25,12 @@ async def today_nba_games() -> Optional[List[dict]]:
     """
     try:
         endpoint = f"{NBA_BASE_URL}/games"
+        today = datetime.now(pytz.timezone("America/New_York"))
         params = {
             "timezone": "America/New_York",
-            "season": NBA_SEASON_YEAR,
+            "season": nba_season(today),
             "league": "12",
-            "date": datetime.now(pytz.timezone("America/New_York")).strftime("%Y-%m-%d"),
+            "date": today.strftime("%Y-%m-%d"),
         }
         headers = {
             "X-RapidAPI-Host": "api-basketball.p.rapidapi.com",

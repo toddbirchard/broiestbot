@@ -6,12 +6,6 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import create_engine, delete
 
-from broiestbot.data.triggers import trigger_cache
-from broiestbot.data.users import _known_users
-from config import DATABASE_ARGS
-from database import Session, engine, async_engine
-from database.models import Base, Chat, ChatangoUser, Command, Phrase
-
 TEST_USERNAME_PREFIX = "__pytest__"
 
 
@@ -20,6 +14,11 @@ def disposable_schema(request):
     """Only drop a UUID schema this fixture successfully created."""
     if not request.config.getoption("--mysql"):
         pytest.skip("Requires --mysql")
+    # Import only after the root conftest has configured the disposable schema.
+    from config import DATABASE_ARGS
+    from database import Session, async_engine, engine
+    from database.models import Base, Command, Phrase
+
     name = engine.url.database
     if not re.fullmatch(r"broiestbot_test_[a-f0-9]{32}", name or "") or async_engine.url.database != name:
         pytest.fail("Refusing to run outside the generated test schema")
@@ -41,6 +40,11 @@ def disposable_schema(request):
 @pytest.fixture(autouse=True)
 def cleanup_test_rows(disposable_schema, monkeypatch):
     """Reset only the current run's dedicated chat and user tables."""
+    from broiestbot.data.triggers import trigger_cache
+    from broiestbot.data.users import _known_users
+    from database import Session
+    from database.models import Chat, ChatangoUser
+
     monkeypatch.setattr("broiestbot.data.users.geo.lookup_user_by_ip", lambda ip: None)
     yield
     _known_users.clear()

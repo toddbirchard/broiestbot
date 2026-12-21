@@ -15,23 +15,25 @@ async def upcoming_nba_games() -> Optional[str]:
 
     :returns: str
     """
+    games = await today_nba_games()
+    return format_upcoming_games(games) if games is not None else "NBA schedule unavailable."
+
+
+def format_upcoming_games(today_games: list[dict]) -> str:
+    """Render the already fetched schedule once, including noon and morning tips."""
     try:
-        games = "\n\n\n"
-        today_games = await today_nba_games()
-        if today_games:
-            upcoming_games = [game for game in today_games if game["status"]["short"] == "NS"]
-            if len(upcoming_games) > 0:
-                games += emojize(":basketball: <b>NBA Games Today:</b>\n", language="en")
-                for game in today_games:
-                    if game["status"]["short"] != "FT":
-                        away_team = game["teams"]["away"]["name"]
-                        home_team = game["teams"]["home"]["name"]
-                        game_start_raw = datetime.strptime(game["time"], "%H:%M")
-                        game_start = f"({game_start_raw.hour - 12}:{game_start_raw.minute:02d}pm)"
-                        games += f"{away_team} @ {home_team} {game_start}\n"
-                return games
+        lines = []
+        for game in today_games:
+            if game["status"]["short"] != "NS":
+                continue
+            away_team = game["teams"]["away"]["name"]
+            home_team = game["teams"]["home"]["name"]
+            start = datetime.strptime(game["time"], "%H:%M").strftime("%I:%M%p").lstrip("0").lower()
+            lines.append(f"{away_team} @ {home_team} ({start})")
+        if lines:
+            return emojize("\n\n\n:basketball: <b>NBA Games Today:</b>\n", language="en") + "\n".join(lines)
     except LookupError as e:
         LOGGER.exception(f"LookupError while fetching NBA games: {e}")
     except Exception as e:
         LOGGER.exception(f"Unexpected error when fetching NBA games: {e}")
-    return None
+    return "No upcoming NBA games today."

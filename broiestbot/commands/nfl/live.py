@@ -1,5 +1,6 @@
 """Live NFL game stats."""
 
+import asyncio
 from datetime import datetime
 from typing import List, Optional, cast
 
@@ -8,7 +9,7 @@ from emoji import emojize
 from http_client import get_http_session, request_timeout
 from logger import LOGGER
 
-from config import NFL_LIVE_GAMES_URL, NFL_LIVE_HTTP_HEADERS
+from config import NFL_LIVE_GAMES_URL, NFL_LIVE_HTTP_HEADERS, STREAM_REQUEST_CONCURRENCY
 
 
 async def get_live_nfl_game_summaries(username: str) -> str:
@@ -23,16 +24,22 @@ async def get_live_nfl_game_summaries(username: str) -> str:
         game_summaries = "\n\n\n"
         games = await fetch_live_nfl_games()
         if games:
-            for game in games:
-                game_id = game["game"]["id"]
+            gate = asyncio.Semaphore(STREAM_REQUEST_CONCURRENCY)
+
+            async def events(game):
+                async with gate:
+                    return await fetch_live_nfl_game_events(game["game"]["id"])
+
+            results = await asyncio.gather(*(events(game) for game in games))
+            for game, game_events in zip(games, results):
                 game_summaries += parse_live_nfl_game_summary(game)
-                game_events = await fetch_live_nfl_game_events(game_id)
-                game_summaries += parse_live_nfl_scoring_events(game_events) or ""
+                if game_events:
+                    game_summaries += parse_live_nfl_scoring_events(game_events) or ""
             return game_summaries
-        return emojize(f"tired_face: aw jeez @{username} idt theres any tovalaball on rn tired_face:", language="en")
+        return emojize(f":tired_face: aw jeez @{username} idt theres any tovalaball on rn :tired_face:", language="en")
     except Exception as e:
         LOGGER.error(f"Unexpected error when fetching live NFL games: {e}")
-        return emojize(f":no_entry: o shit i died: `{e}` :no_entry:", language="en")
+        return emojize(":no_entry: NFL scores unavailable :no_entry:", language="en")
 
 
 async def fetch_live_nfl_games() -> Optional[List[dict]]:
@@ -42,7 +49,8 @@ async def fetch_live_nfl_games() -> Optional[List[dict]]:
     :returns: Optional[List[dict]]
     """
     try:
-        current_year = datetime.now().year
+        now = datetime.now()
+        current_year = now.year - (now.month <= 2)
         params: dict[str, str | int] = {"league": 1, "season": current_year, "live": "all"}
         session = await get_http_session()
         async with session.get(

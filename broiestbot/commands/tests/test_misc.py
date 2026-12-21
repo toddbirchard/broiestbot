@@ -78,3 +78,15 @@ def test_uk_requesters_count_down_to_420_bst_in_summer():
     instant = datetime(2027, 7, 1, 14, 0, tzinfo=timezone.utc)  # 3pm BST
     assert "1 hours, 20 minutes, & 00 seconds until 4:20 BST" in blaze_at(instant, "Europe/London")[0]
     assert "EXACTLY 420" in blaze_at(datetime(2027, 7, 1, 15, 20, 30, tzinfo=timezone.utc), "Europe/London")[0]
+
+
+def test_stock_uses_daily_fraction_instead_of_year_to_date():
+    import asyncio
+
+    from clients.stock import StockChartHandler
+    from tests.aiohttp_mocks import FakeResponse, patch_http_session
+
+    quote = {"companyName": "Test", "latestPrice": 10, "ytdChange": 0.7, "changePercent": -0.012}
+    with patch_http_session("clients.stock", FakeResponse(json_data=quote)):
+        result = asyncio.run(StockChartHandler("token", "https://example.test/").get_price("TEST"))
+    assert "-1.20%" in result

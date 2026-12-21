@@ -62,13 +62,13 @@ async def _handle_lifespan(receive, send) -> None:
     while True:
         message = await receive()
         if message["type"] == "lifespan.startup":
-            await init_db()
-            await trigger_cache.warm()
             rooms = CHATANGO_ROOMS if ENVIRONMENT == "production" else [CHATANGO_TEST_ROOM]
             LOGGER.info(f'Starting bot in {ENVIRONMENT} mode, joining: {", ".join(rooms)}')
             if not rooms or not all(rooms):
                 await send({"type": "lifespan.startup.failed", "message": "Configure a nonempty Chatango room"})
                 return
+            await init_db()
+            await trigger_cache.warm()
             _bot_task = asyncio.create_task(_run_bot(rooms))
             await send({"type": "lifespan.startup.complete"})
         elif message["type"] == "lifespan.shutdown":

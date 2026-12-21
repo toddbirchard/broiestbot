@@ -246,4 +246,4 @@ def test_official_tiebreaks_survive_when_no_match_applies():
     rows = table()
     rows[1]["points"] = rows[0]["points"]
     rows[1]["goalsDiff"] = 99
-    assert [row.standing for row in apply_live_matches(rows,{})] == rows
+    assert [row.standing for row in apply_live_matches(rows, {})] == rows

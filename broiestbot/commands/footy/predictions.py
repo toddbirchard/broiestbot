@@ -37,7 +37,14 @@ from .upcoming import (
     UPCOMING_FIXTURE_WINDOW_DAYS,
     fetch_upcoming_fixtures_by_date_range,
 )
-from .util import abbreviate_team_name, filter_league_fixtures, footy_request_limiter, gather_limited, fetch_footy_response, wait_for_footy_request_slot
+from .util import (
+    abbreviate_team_name,
+    fetch_footy_response,
+    filter_league_fixtures,
+    footy_request_limiter,
+    gather_limited,
+    wait_for_footy_request_slot,
+)
 
 #: `<team> <home>-<away> <team>`, ie: `pool 2-1 palace` or `man city 3 : 0 fleetwood`.
 PREDICTION_REGEX = re.compile(r"^(.+?)\s+(\d{1,2})\s*[-:]\s*(\d{1,2})\s+(.+)$")
@@ -417,7 +424,9 @@ async def fetch_fixtures_by_id(fixture_ids: Sequence[int]) -> Dict[int, dict]:
         params = {"ids": "-".join(str(fixture_id) for fixture_id in batch)}
         try:
             await wait_for_footy_request_slot()
-            rows = await fetch_footy_response(session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "settlements")
+            rows = await fetch_footy_response(
+                session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "settlements"
+            )
         except (ClientError, TimeoutError) as e:
             LOGGER.error(f"ClientError fetching fixtures {params['ids']} to settle: {e}")
             continue
@@ -455,9 +464,14 @@ async def _save_settlements(settlements: Sequence[Settlement]) -> None:
     table = Prediction.__table__
     update = table.update().where(table.c.id == bindparam("prediction_id"), table.c.points.is_(None))
     rows = [
-        {"prediction_id": item.prediction_id, "points": item.points, "void": item.void,
-         "settled_at": settled_at, "final_home_goals": item.final[0] if item.final else None,
-         "final_away_goals": item.final[1] if item.final else None}
+        {
+            "prediction_id": item.prediction_id,
+            "points": item.points,
+            "void": item.void,
+            "settled_at": settled_at,
+            "final_home_goals": item.final[0] if item.final else None,
+            "final_away_goals": item.final[1] if item.final else None,
+        }
         for item in settlements
     ]
     async with async_session.begin() as db:

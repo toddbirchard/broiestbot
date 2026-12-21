@@ -35,13 +35,14 @@ async def lookup_user_preferred_timezone(username: str) -> Optional[str]:
     :returns: Optional[str]
     """
     async with async_session() as db:
-        result = await db.execute(
-            select(ChatangoUser).where(ChatangoUser.username == username).where(ChatangoUser.ip.isnot(None))
+        return await db.scalar(
+            select(ChatangoUser.time_zone_name)
+            .where(
+                ChatangoUser.username == username, ChatangoUser.ip.isnot(None), ChatangoUser.time_zone_name.isnot(None)
+            )
+            .order_by(ChatangoUser.created_at.desc(), ChatangoUser.id.desc())
+            .limit(1)
         )
-        user = result.scalars().first()
-    if user and user.time_zone_name is not None:
-        return user.time_zone_name
-    return None
 
 
 async def get_preferred_timezone(room: str, username: str) -> str:

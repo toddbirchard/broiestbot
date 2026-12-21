@@ -6,21 +6,23 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.engine import make_url
 
+# Nested conftests can import application modules before pytest_configure runs.
+os.environ.update(
+    PYTHON_DOTENV_DISABLED="1",
+    ENVIRONMENT="test",
+    SQLALCHEMY_DATABASE_URI="mysql+pymysql://test:test@127.0.0.1:3306/test",
+    CHATGPT_API_KEY="test",
+    ANTHROPIC_API_KEY="test",
+    PERSIST_CHAT_DATA="false",
+    PERSIST_USER_DATA="false",
+)
+
 
 def pytest_addoption(parser):
     parser.addoption("--mysql", action="store_true", help="Run integration tests on a disposable MySQL schema")
 
 
 def pytest_configure(config):
-    os.environ.update(
-        PYTHON_DOTENV_DISABLED="1",
-        ENVIRONMENT="test",
-        SQLALCHEMY_DATABASE_URI="mysql+pymysql://test:test@127.0.0.1:3306/test",
-        CHATGPT_API_KEY="test",
-        ANTHROPIC_API_KEY="test",
-        PERSIST_CHAT_DATA="false",
-        PERSIST_USER_DATA="false",
-    )
     if config.getoption("--mysql"):
         uri = os.environ.get("TEST_MYSQL_URI")
         if not uri or make_url(uri).drivername != "mysql+pymysql":

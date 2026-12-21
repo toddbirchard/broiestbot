@@ -11,7 +11,9 @@ make kill       - Kill running instance of the bot.
 make deploy     - Set up project & run locally.
 make update     - Update dependencies via Poetry and output resulting `requirements.txt`.
 make format     - Run Python code formatter & sort dependencies.
-make lint       - Check code formatting with flake8.
+make lint       - Check code with flake8.
+make test       - Run unit tests and build coverage reports.
+make integration - Run disposable MySQL tests using TEST_MYSQL_URI.
 make clean      - Remove extraneous compiled files, caches, logs, etc.
 
 endef
@@ -62,7 +64,7 @@ deploy:
 test: env
 	$(LOCAL_PYTHON) -m \
 		coverage run -m pytest broiestbot clients -v \
-		--disable-pytest-warnings && \
+		--disable-warnings && \
 		$(LOCAL_PYTHON) -m coverage html --title='Coverage Report' -d .reports
 
 .PHONY: update

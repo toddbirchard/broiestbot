@@ -1,5 +1,6 @@
 """Commands for fetching video stream info from Twitch and YouTube."""
 
+import asyncio
 from datetime import datetime
 from threading import Lock
 from time import monotonic
@@ -13,6 +14,7 @@ from requests.exceptions import RequestException
 from youtube_search import YoutubeSearch
 
 from config import (
+    STREAM_REQUEST_CONCURRENCY,
     TWITCH_BROADCASTERS,
     TWITCH_CLIENT_ID,
     TWITCH_CLIENT_SECRET,
@@ -52,11 +54,14 @@ async def get_all_live_twitch_streams() -> str:
     try:
         # Every broadcaster is checked before replying; this used to return on the first live
         # stream it found, so a second streamer live at the same time never showed up.
-        twitch_streams = []
-        for broadcaster_id in TWITCH_BROADCASTERS.values():
-            stream = await get_live_twitch_stream(broadcaster_id, token)
-            if stream:
-                twitch_streams.append(stream)
+        gate = asyncio.Semaphore(STREAM_REQUEST_CONCURRENCY)
+
+        async def stream_for(broadcaster_id):
+            async with gate:
+                return await get_live_twitch_stream(broadcaster_id, token)
+
+        results = await asyncio.gather(*(stream_for(key) for key in TWITCH_BROADCASTERS.values() if key))
+        twitch_streams = [stream for stream in results if stream]
         if not twitch_streams:
             return "🚫🎮🙁 no memers streaming twitch rn 🙁🎮🚫"
         return "\n\n\n\n" + "\n-----------------------\n".join(twitch_streams)
@@ -87,6 +92,10 @@ async def get_live_twitch_stream(broadcaster_id: str, token: str) -> Optional[st
         }
         session = await get_http_session()
         async with session.get(endpoint, params=params, headers=headers) as resp:
+            global _token_expires_at
+            if resp.status == 401 and token == _twitch_token:
+                _token_expires_at = 0.0
+            resp.raise_for_status()
             streams = (await resp.json(content_type=None)).get("data")
         if bool(streams):
             return format_twitch_response(streams[0])
@@ -119,12 +128,25 @@ def format_twitch_response(stream: dict) -> str:
     return f"\n\n\n<b>{broadcaster}</b> is streaming <b>{game}</b>\n<i>{title}</i>\n{viewers} viewers, {int(duration)} minutes\n{url}\n\n{thumbnail}"
 
 
+_twitch_token: Optional[str] = None
+_token_expires_at = 0.0
+_token_lock = asyncio.Lock()
+
+
 async def get_twitch_auth_token() -> Optional[str]:
     """
     Generate Twitch auth token prior to fetching live streams.
 
     :returns: str
     """
+    async with _token_lock:
+        if _twitch_token and monotonic() < _token_expires_at:
+            return _twitch_token
+        return await _renew_token()
+
+
+async def _renew_token() -> Optional[str]:
+    global _twitch_token, _token_expires_at
     try:
         endpoint = TWITCH_TOKEN_ENDPOINT
         params = {
@@ -133,9 +155,12 @@ async def get_twitch_auth_token() -> Optional[str]:
             "grant_type": "client_credentials",
         }
         session = await get_http_session()
-        async with session.post(endpoint, params=params) as resp:
+        async with session.post(endpoint, data=params) as resp:
+            resp.raise_for_status()
             token_response = await resp.json(content_type=None)
-            return cast(Optional[str], token_response.get("access_token"))
+            _twitch_token = cast(Optional[str], token_response.get("access_token"))
+            _token_expires_at = monotonic() + max(0, int(token_response.get("expires_in") or 0) - 60)
+            return _twitch_token
     except ClientError as e:
         LOGGER.exception(f"ClientError when fetching Twitch auth token: {e}")
     except Exception as e:

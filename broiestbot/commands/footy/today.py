@@ -14,8 +14,8 @@ from config import FOOTY_FIXTURES_ENDPOINT, FOOTY_HTTP_HEADERS, FOOTY_LEAGUES
 from .util import (
     abbreviate_team_name,
     check_fixture_start_date,
-    filter_league_fixtures,
     fetch_footy_response,
+    filter_league_fixtures,
     footy_request_limiter,
     gather_limited,
     get_current_day,
@@ -35,9 +35,10 @@ async def today_upcoming_fixtures(room: str, username: str) -> str:
     """
     upcoming_fixtures = "\n\n\n\n"
     tz_name = await get_preferred_timezone(room, username)
-    results = await gather_limited(footy_request_limiter(), (
-        today_upcoming_fixtures_per_league(name, key, room, username, tz_name) for name,key in FOOTY_LEAGUES.items()
-    ))
+    results = await gather_limited(
+        footy_request_limiter(),
+        (today_upcoming_fixtures_per_league(name, key, room, username, tz_name) for name, key in FOOTY_LEAGUES.items()),
+    )
     for league_fixtures in results:
         if league_fixtures is not None:
             upcoming_fixtures += f"{league_fixtures}\n"
@@ -103,7 +104,9 @@ async def fetch_today_fixtures_by_league(league_id: int, room: str, tz_name: str
             "timezone": tz_name,
         }
         session = await get_http_session()
-        fixtures = await fetch_footy_response(session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "today's fixtures")
+        fixtures = await fetch_footy_response(
+            session, FOOTY_FIXTURES_ENDPOINT, params, FOOTY_HTTP_HEADERS, "today's fixtures"
+        )
         return await filter_league_fixtures(fixtures, league_id)
     except ClientError as e:
         LOGGER.error(f"ClientError while fetching footy fixtures: {e}")

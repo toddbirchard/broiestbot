@@ -23,7 +23,7 @@ async def get_crypto_chart(symbol: str) -> Optional[str]:
         return await cch.get_crypto_chart(symbol)
     except ClientError as e:
         LOGGER.exception(f"ClientError while fetching crypto price for `{symbol}`: {e}")
-        return emojize(f":warning: omg the internet died AAAAA :warning:", language="en")
+        return emojize(":warning: omg the internet died AAAAA :warning:", language="en")
     except Exception as e:
         LOGGER.exception(f"Unexpected error while fetching crypto price for `{symbol}`: {e}")
         return emojize(

@@ -510,3 +510,22 @@ def test_twitch_without_a_token(monkeypatch):
     reply, checked = run_twitch_streams(monkeypatch, live_ids={"1"}, token=None)
     assert reply == "🙁 twitch is down or something idk 🙁"
     assert checked == []
+
+
+def test_twitch_token_expires_early(monkeypatch):
+    from broiestbot.commands import video
+    from tests.aiohttp_mocks import FakeResponse, patch_http_session
+
+    monkeypatch.setattr(video, "_twitch_token", None)
+    monkeypatch.setattr(video, "_token_expires_at", 0)
+    now = 0
+    monkeypatch.setattr(video, "monotonic", lambda: now)
+    with patch_http_session(
+        video.__name__, FakeResponse(json_data={"access_token": "token", "expires_in": 300})
+    ) as mock:
+        assert asyncio.run(video.get_twitch_auth_token()) == "token"
+        assert asyncio.run(video.get_twitch_auth_token()) == "token"
+        assert len(mock.return_value.calls) == 1
+        now = 241
+        assert asyncio.run(video.get_twitch_auth_token()) == "token"
+        assert len(mock.return_value.calls) == 2
