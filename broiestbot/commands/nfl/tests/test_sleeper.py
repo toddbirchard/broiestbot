@@ -64,13 +64,13 @@ def test_scoreboard_reaches_chat_with_correct_opponents_and_points(mock_sleeper)
     room.send_message.assert_awaited_once_with(
         "\n".join(
             [
-                "<b>Sleeper Week 14 scoreboard</b>",
-                "<b>Birds &amp; &lt;Bro&gt;</b> 89.50 vs <b>Second</b> 25.00",
-                "<b>Roster 30</b> 45.00 vs <b>Roster 40</b> 0.00",
-                "<b>Roster 50</b> 54.25 vs <b>Roster 60</b> 55.00",
-                "<b>Roster 70</b> 0.00 (no opponent listed)",
-                "<b>Roster 80</b> score unavailable (no opponent listed)",
-                "<b>Roster 90</b> 1.00 (no opponent listed)",
+                "\n\n🏈 <b>Sleeper Week 14 scoreboard</b> 🏈\n",
+                "Birds &amp; &lt;Bro&gt; <b>89.50</b> vs Second <b>25.00</b>",
+                "Roster 30 <b>45.00</b> vs Roster 40 <b>0.00</b>",
+                "Roster 50 <b>54.25</b> vs Roster 60 <b>55.00</b>",
+                "Roster 70 <b>0.00</b> (no opponent listed)",
+                "Roster 80 <b>score unavailable</b> (no opponent listed)",
+                "Roster 90 <b>1.00</b> (no opponent listed)",
             ]
         ),
         use_html=True,
