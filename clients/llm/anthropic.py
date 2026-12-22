@@ -58,7 +58,7 @@ class AnthropicClient(BaseLLMClient):
     async def generate_response(
         self,
         messages,
-        max_tokens=6000,
+        max_tokens=5000,
         fetch_hosts: Optional[list] = None,
         chat_message: Optional[str] = None,
         room_name: Optional[str] = None,
@@ -291,7 +291,7 @@ class AnthropicClient(BaseLLMClient):
 
     async def close(self) -> None:
         """
-        Close the underlying `httpx` client owned by the Anthropic SDK.
+        Close the underlying `httpx2` client owned by the Anthropic SDK.
 
         :returns: None
         """

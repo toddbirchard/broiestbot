@@ -4,7 +4,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2 as httpx
 import pytest
 from openai import BadRequestError
 
@@ -68,7 +68,7 @@ def test_request_targets_the_responses_api(client):
     assert request["store"] is False
     # The Responses API spells the cap differently to the Messages API; a rename here would
     # silently uncap the reply rather than error.
-    assert request["max_output_tokens"] == 6000
+    assert request["max_output_tokens"] == 5000
 
 
 def test_max_tokens_is_forwarded(client):
