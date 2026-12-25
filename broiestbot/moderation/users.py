@@ -14,13 +14,14 @@ from config import (
     CHATANGO_DADDY_ANON_BAN_ROOMS,
     CHATANGO_EGGSER_USERNAME_WHITELIST,
     CHATANGO_IGNORED_IPS,
+    CHATANGO_IGNORED_USERS,
 )
 
 from .ban import ban_user
 from .privileges import bot_is_moderator
 
 
-async def check_blacklisted_users(room: Room, user_name: str, message: RoomMessage) -> None:
+async def check_blacklisted_users(room: Room, user_name: str, message: RoomMessage) -> bool:
     """
     Ban and delete chat history of blacklisted user.
 
@@ -30,10 +31,10 @@ async def check_blacklisted_users(room: Room, user_name: str, message: RoomMessa
     :param str user_name: Chatango username to validate against blacklist.
     :param RoomMessage message: User submitted message.
 
-    :returns: None
+    :returns: bool: Whether the message broke a ban rule, and so shouldn't be answered.
     """
     if not bot_is_moderator(room):
-        return
+        return False
     if (
         user_name in CHATANGO_BLACKLISTED_USERS or "shaw" in user_name or message.ip in CHATANGO_IGNORED_IPS
     ) and room.name.lower() in CHATANGO_BLACKLIST_ROOMS:
@@ -57,9 +58,12 @@ async def check_blacklisted_users(room: Room, user_name: str, message: RoomMessa
         await ban_user(room, message)
     elif "is the wordle" in message.body.lower():
         await ban_user(room, message)
+    else:
+        return False
+    return True
 
 
-async def ban_daddy_anons(room: Room, user: User, message: RoomMessage) -> None:
+async def ban_daddy_anons(room: Room, user: User, message: RoomMessage) -> bool:
     """
     Ban and delete chat history of anons who post from Daddy.
 
@@ -69,10 +73,10 @@ async def ban_daddy_anons(room: Room, user: User, message: RoomMessage) -> None:
     :param User user: Chatango user object to validate against blacklist.
     :param RoomMessage message: User submitted message.
 
-    :returns: None
+    :returns: bool: Whether the message broke a ban rule, and so shouldn't be answered.
     """
     if not bot_is_moderator(room):
-        return
+        return False
     user_name = user.name.lower()
     if room.name.lower() in CHATANGO_DADDY_ANON_BAN_ROOMS:
         if user.isanon and re.search(r"daddylive[a-zA-Z0-9\-\.]*\.[a-zA-Z]{2,}", message.body):
@@ -85,14 +89,30 @@ async def ban_daddy_anons(room: Room, user: User, message: RoomMessage) -> None:
                 await room.send_message(reply)
             else:
                 LOGGER.warning(f"Could not ban Daddy anon user: username={user_name} ip={message.ip}")
+            return True
+    return False
 
 
-def ignored_user(user_name: str, user_ip: str) -> Optional[str]:
+def is_user_ignored(user_name: str, user_ip: Optional[str]) -> bool:
     """
-    Ignore commands from users who have had bot privileges revoked.
+    Check whether a user has had bot privileges revoked, by username or IP address.
 
-    :param str user_name: Chatango username to validate against blacklist.
-    :param str user_ip: IP address of Chatango user to validate against blacklist.
+    :param str user_name: Chatango username to check.
+    :param Optional[str] user_ip: User's IP address; empty in rooms where the bot isn't a moderator.
+
+    :returns: bool
+    """
+    # Chatango usernames are case-insensitive and always reach the bot lowercased.
+    if user_name.lower() in (ignored.lower() for ignored in CHATANGO_IGNORED_USERS):
+        return True
+    return bool(user_ip) and user_ip in CHATANGO_IGNORED_IPS
+
+
+def ignored_user(user_name: str) -> str:
+    """
+    Build the reply to a user who asks for something after having bot privileges revoked.
+
+    :param str user_name: Chatango username of the ignored user.
 
     :returns: str
     """
