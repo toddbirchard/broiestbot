@@ -126,6 +126,12 @@ In a room where the bot is a plain user:
 - **Logging**: Always use `from logger import LOGGER` (Loguru-backed). Never use `print` in production paths.
 - **Environment**: `ENVIRONMENT=production` joins `CHATANGO_ROOMS`; anything else joins only `CHATANGO_TEST_ROOM`.
 
+## Commits & Pull Requests
+
+- Never credit an AI tool as author, committer or co-author of a commit, and leave out session links. CI rejects commits crediting Claude (`.github/workflows/commit-authors.yml`).
+- Never mention AI tools in branch names or PR descriptions; name branches `feature/...` or `fix/...`.
+- PR descriptions have a `# Description` section and a `## Testing` section, with no "Requested by" line.
+
 ## Environment Variables
 
 A `.env` file is required. Required keys:

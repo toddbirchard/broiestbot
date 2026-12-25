@@ -1,0 +1,26 @@
+# Fails a pull request if any of its commits credits Claude as an author, committer or co-author.
+# GitHub turns the authors of squashed commits into co-authors, so the author itself is checked too.
+
+name: Commit authors
+
+on:
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        ref: ${{ github.event.pull_request.head.sha }}
+    - name: Reject commits crediting Claude
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+      run: bash .github/scripts/check_commit_authors.sh "$BASE" HEAD
