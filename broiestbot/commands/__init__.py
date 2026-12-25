@@ -90,6 +90,7 @@ from .reminders import (
 from .sumo import today_sumo_matches, upcoming_sumo_matches
 from .television import next_tv_episode
 from .tuner import get_current_show, tuner
+from .usage import command_usage
 
 # from .video import search_youtube_for_video
 from .video import (

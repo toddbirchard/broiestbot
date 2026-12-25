@@ -20,6 +20,7 @@ from broiestbot.commands import (  # get_crypto_chart,; get_current_show,; tuner
     change_or_stay_vote,
     chat_wrapped,
     close_change_poll,
+    command_usage,
     covid_cases_usa,
     create_reminder,
     create_wiki_preview,
@@ -295,6 +296,10 @@ class Bot(chatango.Client):
 
         :returns: Optional[Union[str, List[str]]] — a list when the reply is split across several messages.
         """
+        if not args:
+            usage = command_usage(cmd_type, command, user_name)
+            if usage:
+                return usage
         if cmd_type == "basic":
             return basic_message(content)
         elif cmd_type == "random":
