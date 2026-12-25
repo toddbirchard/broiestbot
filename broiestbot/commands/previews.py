@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import json
 import socket
-from html import escape
+from html import escape, unescape
 from typing import Any, Dict, Iterator, Optional, Tuple, cast
 from urllib.parse import ParseResult, urljoin, urlparse
 
@@ -16,6 +16,7 @@ from logger import LOGGER
 
 from config import (
     CHATANGO_QUOTE_REGEX,
+    FXTWITTER_API_URL,
     IMAGE_FILE_EXTENSIONS,
     IMAGE_URL_HOSTS,
     LINK_PREVIEW_DESCRIPTION_LENGTH,
@@ -31,16 +32,11 @@ from config import (
     REDDIT_REWRITTEN_HOSTS,
     REDDIT_SHARE_LINK_REGEX,
     URL_REGEX,
+    VXTWITTER_API_URL,
+    X_POST_URL_REGEX,
+    X_PREVIEW_REQUEST_TIMEOUT,
+    X_PREVIEW_USER_AGENT,
 )
-
-headers = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Max-Age": "3600",
-    "User-Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:52.0) Gecko/20100101 Firefox/52.0",
-}
-
 
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
@@ -400,46 +396,118 @@ def _truncate(text: str, length: int) -> str:
     return text if len(text) <= length else f"{text[: length - 1].rstrip()}…"
 
 
-async def generate_twitter_preview(tweet_url: str) -> Optional[str]:
+async def generate_twitter_preview(chat_message: str) -> Optional[str]:
     """
-    Generate a Twitter preview card from a tweet URL.
+    Generate a preview card for the first X post linked in a message.
 
-    :param str tweet_url: URL of the target tweet.
+    X's own API bills per post read, so posts are read from FxTwitter, then from vxtwitter when that
+    has nothing (it can't see some posts vxtwitter can). Only the post ID is sent to either, never the
+    tracking parameters of whoever shared the link. Quoted links are ignored, as they were previewed
+    when first posted.
+
+    :param str chat_message: Raw chat message which may link an x.com or twitter.com post.
 
     :returns: Optional[str]
     """
-    try:
-        twitter_preview = "\n\n\n\n"
-        url = tweet_url.replace("https://x.com", "https://api.vxtwitter.com")
-        session = await get_http_session()
-        async with session.get(url, headers=headers, timeout=request_timeout(20)) as resp:
-            tweet_data = await resp.json(content_type=None) if resp.status == 200 else None
-        if tweet_data:
-            tweet_text = tweet_data.get("text")
-            tweet_author = tweet_data.get("user_name")
-            tweet_author_handle = tweet_data.get("user_screen_name")
-            if tweet_author and tweet_author_handle:
-                twitter_preview += f"👤 <b>@{tweet_author_handle}</b> ({tweet_author})\n\n"
-            if tweet_text:
-                twitter_preview += f"{tweet_text}\n\n"
-            for media in tweet_data["media_extended"]:
-                twitter_preview += f"{media['thumbnail_url']} "
-                twitter_preview += "\n\n"
-            tweet_date = tweet_data.get("date").split(" +0000")[0] if tweet_data.get("date") else None
-            if tweet_date:
-                twitter_preview += f"🗓️ {tweet_date}\n"
-            tweet_likes = tweet_data.get("likes")
-            if tweet_likes:
-                twitter_preview += f"👍 {tweet_likes} Likes\n"
-            tweet_retweets = tweet_data.get("retweets")
-            if tweet_retweets:
-                twitter_preview += f"🔁 {tweet_retweets} Retweets\n"
-        if twitter_preview != "\n\n\n\n":
-            return twitter_preview
-    except ClientError as e:
-        LOGGER.error(f"ClientError while generating Twitter preview for URL `{tweet_url}`: {e}")
-    except KeyError as e:
-        LOGGER.error(f"KeyError while generating Twitter preview: {e}")
-    except Exception as e:
-        LOGGER.error(f"Unexpected error while generating Twitter preview for URL `{tweet_url}`: {e}")
+    match = X_POST_URL_REGEX.search(CHATANGO_QUOTE_REGEX.sub(" ", chat_message))
+    if match is None:
+        return None
+    post_id = match.group(1)
+    for api_url, parse_post in ((FXTWITTER_API_URL, _parse_fxtwitter_post), (VXTWITTER_API_URL, _parse_vxtwitter_post)):
+        url = api_url.format(post_id=post_id)
+        try:
+            data = await _fetch_x_post(url)
+            preview = format_x_preview(parse_post(data)) if data else None
+            if preview:
+                return preview
+        except asyncio.TimeoutError:
+            LOGGER.warning(f"Timed out fetching X post from `{url}`.")
+        except ClientError as e:
+            LOGGER.warning(f"ClientError while fetching X post from `{url}`: {e}")
+        except Exception as e:
+            LOGGER.exception(f"Unexpected error while previewing X post from `{url}`: {e}")
     return None
+
+
+async def _fetch_x_post(url: str) -> Optional[Dict[str, Any]]:
+    """
+    Fetch a post's JSON from one of the X mirrors, logging any refusal.
+
+    :param str url: API URL of the post.
+
+    :returns: Optional[Dict[str, Any]]
+    """
+    session = await get_http_session()
+    headers = {"User-Agent": X_PREVIEW_USER_AGENT, "Accept": "application/json"}
+    async with session.get(url, headers=headers, timeout=request_timeout(X_PREVIEW_REQUEST_TIMEOUT)) as resp:
+        if resp.status != 200:
+            LOGGER.warning(f"Got status {resp.status} while fetching X post from `{url}`.")
+            return None
+        return cast(Optional[Dict[str, Any]], await resp.json(content_type=None))
+
+
+def _parse_fxtwitter_post(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Read the previewed fields out of an FxTwitter response; a deleted or private post has none."""
+    post = data.get("status") or {}
+    if post.get("type") == "tombstone":
+        return {}
+    author = post.get("author") or {}
+    media = (post.get("media") or {}).get("all") or []
+    return {
+        "name": author.get("name"),
+        "handle": author.get("screen_name"),
+        "text": post.get("text"),
+        # Photos carry only their own `url`; for videos that's the video file, so prefer the thumbnail.
+        "images": [
+            item.get("thumbnail_url") or (item.get("url") if item.get("type") == "photo" else None) for item in media
+        ],
+        "date": post.get("created_at"),
+        "likes": post.get("likes"),
+        "retweets": post.get("reposts"),
+    }
+
+
+def _parse_vxtwitter_post(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Read the previewed fields out of a vxtwitter response."""
+    return {
+        "name": data.get("user_name"),
+        "handle": data.get("user_screen_name"),
+        "text": data.get("text"),
+        "images": [item.get("thumbnail_url") for item in data.get("media_extended") or []],
+        "date": data.get("date"),
+        "likes": data.get("likes"),
+        "retweets": data.get("retweets"),
+    }
+
+
+def format_x_preview(post: Dict[str, Any]) -> Optional[str]:
+    """
+    Render an X post as a chat preview card.
+
+    :param Dict[str, Any] post: Output of one of the `_parse_*_post` functions.
+
+    :returns: Optional[str]: None without an author and either text or an image.
+    """
+    text = (post.get("text") or "").strip()
+    images = [image for image in post.get("images") or [] if image and _is_postable_url(image)]
+    if not (post.get("name") and post.get("handle")) or not (text or images):
+        return None
+    # The card is sent as HTML, so post text is escaped. It's unescaped first in case the mirror
+    # already did so, which would otherwise show up in chat as a literal `&amp;`.
+    preview = f"\n\n\n\n👤 <b>@{_escape_once(post['handle'])}</b> ({_escape_once(post['name'])})\n\n"
+    if text:
+        preview += f"{_escape_once(text)}\n\n"
+    for image in images:
+        preview += f"{image} \n\n"
+    if post.get("date"):
+        preview += f"🗓️ {_escape_once(post['date'].split(' +0000')[0])}\n"
+    if post.get("likes"):
+        preview += f"👍 {post['likes']} Likes\n"
+    if post.get("retweets"):
+        preview += f"🔁 {post['retweets']} Retweets\n"
+    return preview
+
+
+def _escape_once(text: str) -> str:
+    """HTML-escape text which may or may not be escaped already."""
+    return escape(unescape(text), quote=False)

@@ -40,7 +40,12 @@ def message() -> MagicMock:
 
 
 def dispatch(
-    bot: Bot, room: MagicMock, message: MagicMock, chat_message: str, link_preview: Optional[str] = None
+    bot: Bot,
+    room: MagicMock,
+    message: MagicMock,
+    chat_message: str,
+    link_preview: Optional[str] = None,
+    x_preview: Optional[str] = None,
 ) -> dict:
     """
     Run `on_message` with every DB/network side effect stubbed out.
@@ -56,6 +61,7 @@ def dispatch(
         patch("broiestbot.bot.search_youtube_video", return_value=None) as yt_search,
         patch("broiestbot.bot.generate_youtube_video_preview", return_value=None) as yt_preview,
         patch("broiestbot.bot.generate_link_preview", new=AsyncMock(return_value=link_preview)) as link_preview_mock,
+        patch("broiestbot.bot.generate_twitter_preview", new=AsyncMock(return_value=x_preview)) as x_preview_mock,
         patch("broiestbot.bot.create_wiki_preview", new=AsyncMock(return_value=None)) as wiki_preview,
         patch.object(Bot, "_process_command", new=AsyncMock()) as process_command,
         patch.object(Bot, "_process_phrase", new=AsyncMock()) as process_phrase,
@@ -66,6 +72,7 @@ def dispatch(
         "yt_search": yt_search,
         "yt_preview": yt_preview,
         "link_preview": link_preview_mock,
+        "x_preview": x_preview_mock,
         "wiki_preview": wiki_preview,
         "process_command": process_command,
         "process_phrase": process_phrase,
@@ -119,6 +126,30 @@ def test_youtube_link_still_generates_preview(bot, room, message):
     mocks = dispatch(bot, room, message, "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
     mocks["yt_preview"].assert_called_once()
     mocks["process_phrase"].assert_not_awaited()
+
+
+@pytest.mark.parametrize("host", ["x.com", "twitter.com", "www.twitter.com"])
+def test_x_post_link_is_previewed(bot, room, message, host: str):
+    """A link to a post on either domain goes to the X preview alone."""
+    mocks = dispatch(bot, room, message, f"https://{host}/horse/status/2133673414284226768?s=20", x_preview="card")
+    mocks["x_preview"].assert_awaited_once()
+    mocks["process_phrase"].assert_not_awaited()
+    mocks["link_preview"].assert_not_awaited()
+    room.send_message.assert_awaited_once_with("card", use_html=True)
+
+
+def test_x_post_link_after_other_words_is_previewed(bot, room, message):
+    """A link partway through a message is still previewed, once."""
+    mocks = dispatch(bot, room, message, "lmao https://x.com/horse/status/2133673414284226768", x_preview="card")
+    mocks["link_preview"].assert_not_awaited()
+    room.send_message.assert_awaited_once_with("card", use_html=True)
+
+
+def test_x_post_link_in_a_prompt_goes_to_the_llm(bot, room, message):
+    """Asking the bot about a post gets an answer rather than a preview."""
+    mocks = dispatch(bot, room, message, "@bro is this true https://x.com/horse/status/2133673414284226768")
+    mocks["llm_prompt"].assert_awaited_once()
+    mocks["x_preview"].assert_not_awaited()
 
 
 def test_bot_never_answers_its_own_mention(bot, room, message):
