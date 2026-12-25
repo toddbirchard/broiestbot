@@ -623,7 +623,7 @@ class Bot(chatango.Client):
         # `?search` and `!command` messages are fully handled here. Returning keeps them out of
         # the link-preview/phrase chain below, which would otherwise cost every command an extra
         # phrase lookup against a `phrases` table it can never match.
-        if chat_message.startswith("?") and len(chat_message) > 3:
+        if self._is_youtube_search(chat_message):
             search_query = chat_message[1:].strip()
             # A `?search` is an explicit ask, so it's always answered: `search_youtube_video`
             # returns an excuse rather than nothing when YouTube can't be scraped.
@@ -688,8 +688,15 @@ class Bot(chatango.Client):
             await ban_word(room, message, user_name, silent=True)
         elif self._is_scolded_word(chat_message):
             await ban_word(room, message, user_name, silent=False)
-        elif re.match(r"!+\w|\?.{3,}", chat_message) or self._mentions_bot(chat_message):
+        elif (
+            re.match(r"!+\w", chat_message) or self._is_youtube_search(chat_message) or self._mentions_bot(chat_message)
+        ):
             await room.send_message(ignored_user(user_name))
+
+    @staticmethod
+    def _is_youtube_search(chat_message: str) -> bool:
+        """Whether a message is a `?search`. More than one leading `?` is just punctuation (`?????`, `??what`)."""
+        return len(chat_message) > 3 and chat_message.startswith("?") and not chat_message[1:].lstrip().startswith("?")
 
     @staticmethod
     def _is_banned_word(chat_message: str) -> bool:

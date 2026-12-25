@@ -33,7 +33,7 @@ The bot is not a web server — uvicorn is used purely as a process manager. `as
 
 1. `chatango-lib` delivers `async on_message(room, message)` to `broiestbot/bot.py:Bot` (a `chatango.Client` subclass).
 2. `Bot.on_message` runs moderation checks, persists chat/user data, then routes on message content:
-   - `?<query>` → YouTube search
+   - `?<query>` → YouTube search (more than one leading `?` is ordinary chat, never a search)
    - `!<cmd>` → `_process_command` → DB lookup → `create_message` → `room.send_message()`
    - `!!<query>` → skip the DB, go straight to the image-search fallback
    - YouTube/X/Wikipedia URLs → auto-generate link previews
