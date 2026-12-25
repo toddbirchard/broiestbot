@@ -137,6 +137,27 @@ async def _db_fetch_phrase(chat_message: str) -> Optional[CachedPhrase]:
     return await trigger_cache.phrase(chat_message)
 
 
+# Notices Chatango sends when it refuses or throttles the bot. `chatango-lib` raises each as an event
+# and nothing else, so without a handler a rejected message vanishes without a trace.
+CHATANGO_REFUSAL_EVENTS = {
+    "badlogin": "login was rejected",
+    "climited": "commands are being sent too quickly",
+    "denied": "access to the room was denied",
+    "limitexceeded": "a server limit was exceeded",
+    "msglexceeded": "message was too long",
+    "mustlogin": "bot must be logged in",
+    "nlptb": "temporarily banned by the spam filter",
+    "proxybanned": "room blocks proxies & VPNs",
+    "ratelimited": "message was dropped by the room's rate limit",
+    "show_fw": "flood warning",
+    "show_nlp": "spam filter warning",
+    "show_nlp_tb": "temporarily banned by the spam filter",
+    "show_tb": "temporarily banned for flooding",
+    "temp_ban": "temporary ban is still active",
+    "verificationrequired": "bot's account must be verified",
+}
+
+
 class Bot(chatango.Client):
     """Chatango bot."""
 
@@ -184,6 +205,23 @@ class Bot(chatango.Client):
                 f"Joined room `{room.name}` without mod privileges; "
                 "bans, message deletion & user IP persistence are disabled there."
             )
+        LOGGER.info(f"Room `{room.name}` settings: {room.flags!r}")
+
+    async def on_event(self, room: Room, event: str, *args, **kwargs) -> None:
+        """
+        Log any notice that Chatango refused or throttled the bot in a room.
+
+        `chatango-lib` calls this for every event it raises; all but refusals are ignored here.
+
+        :param Room room: Chatango room which raised the event.
+        :param str event: Name of the event.
+
+        :returns: None
+        """
+        reason = CHATANGO_REFUSAL_EVENTS.get(event)
+        if reason:
+            detail = f" {args}" if args else ""
+            LOGGER.warning(f"Chatango refused the bot in `{room.name}`: {reason} ({event}{detail})")
 
     async def _close_change_poll(
         self, room_name: str, delay: float = CHANGE_POLL_DURATION, deadline: Optional[int] = None
