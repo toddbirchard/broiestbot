@@ -45,9 +45,16 @@ The bot is not a web server — uvicorn is used purely as a process manager. `as
    handled, so a command never also pays for the link-preview checks or a `phrases` lookup it
    could never match. `broiestbot/tests/test_message_routing.py` locks that in.
 
-   The bot's own messages are persisted and then dropped before any routing. Without this, an
-   LLM reply quoting `@bro`, or an error reply tagging its own author, makes the bot answer
-   itself in an endless loop. Other bots *can* still trigger `@bro`, deliberately.
+   Two kinds of sender never reach these branches. A message which broke a ban rule is logged and
+   left unanswered: `check_blacklisted_users` and `ban_daddy_anons` return whether one was broken,
+   even if the ban itself was refused. A user listed in `CHATANGO_IGNORED_USERS` or
+   `CHATANGO_IGNORED_IPS` gets the "privileges REVOKED" reply to a command, search or mention and
+   silence otherwise (`_rebuff_ignored_user`), though banned words are still deleted.
+
+   The bot's own messages skip the ban checks (or a reply quoting a banned phrase would have the bot
+   ban itself), and are persisted and then dropped before any routing. Without this, an LLM reply
+   quoting `@bro`, or an error reply tagging its own author, makes the bot answer itself in an
+   endless loop. Other bots *can* still trigger `@bro`, deliberately.
 3. `create_message` is a large **async** `if/elif` dispatch on `cmd_type` (the `type` column of the `commands` table), calling the appropriate function from `broiestbot/commands/`.
 
 ### Sync/Async Boundary

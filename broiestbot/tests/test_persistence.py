@@ -47,8 +47,8 @@ def forget_known_users():
 
 def run_on_message(bot, room, message, persist_chat_logs, persist_user_data=None):
     with (
-        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock()),
-        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock()),
+        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock(return_value=False)),
+        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock(return_value=False)),
         patch("broiestbot.bot.persist_user_data", new=persist_user_data or AsyncMock()),
         patch("broiestbot.bot.persist_chat_logs", new=persist_chat_logs),
         patch("broiestbot.bot.generate_link_preview", new=AsyncMock(return_value=None)),

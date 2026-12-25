@@ -49,8 +49,8 @@ def dispatch(
     """
     message.body = chat_message
     with (
-        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock()),
-        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock()),
+        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock(return_value=False)),
+        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock(return_value=False)),
         patch("broiestbot.bot.persist_user_data", new=AsyncMock()),
         patch("broiestbot.bot.persist_chat_logs", new=AsyncMock()),
         patch("broiestbot.bot.search_youtube_video", return_value=None) as yt_search,
@@ -134,8 +134,8 @@ def test_bot_s_own_messages_are_still_logged(bot, room, message):
     message.user.name = CHATANGO_BOT_USERNAME
     message.body = "i am trash, sry m8"
     with (
-        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock()),
-        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock()),
+        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock(return_value=False)),
+        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock(return_value=False)),
         patch("broiestbot.bot.persist_user_data", new=AsyncMock()),
         patch("broiestbot.bot.persist_chat_logs", new=AsyncMock()) as persist_chat_logs,
         patch.object(Bot, "_respond_llm_prompt", new=AsyncMock()) as llm_prompt,
@@ -274,13 +274,127 @@ def test_substitution_route(bot, kind, subs):
 
 
 def test_ignored_ip_without_username_rules(bot, room, message):
+    with patch("broiestbot.moderation.users.CHATANGO_IGNORED_IPS", [message.ip]):
+        mocks = dispatch(bot, room, message, "!x")
+    mocks["process_command"].assert_not_awaited()
+    room.send_message.assert_awaited_once()
+
+
+@pytest.fixture
+def ignored_sender(message):
+    """Revoke bot privileges from the sender, listed in different casing than Chatango reports."""
+    with patch("broiestbot.moderation.users.CHATANGO_IGNORED_USERS", [message.user.name.upper()]):
+        yield
+
+
+def assert_unanswered(mocks: dict) -> None:
+    for handler in mocks.values():
+        handler.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "chat_message",
+    ["!epltable", "!!cat gif", "?how to fold a sheet", "@bro who won the derby", "@BroiestBot *waves*"],
+)
+def test_ignored_user_asking_for_something_is_told_off(bot, room, message, ignored_sender, chat_message: str):
+    """An ignored user gets the REVOKED reply, once, in place of whatever they asked for."""
+    assert_unanswered(dispatch(bot, room, message, chat_message))
+    room.send_message.assert_awaited_once()
+    assert "privileges REVOKED" in room.send_message.await_args.args[0]
+
+
+@pytest.mark.parametrize(
+    "chat_message",
+    [
+        "just chatting",
+        "tm",
+        "???",
+        "!!!",
+        "https://news.example.com/story",
+        "https://youtu.be/dQw4w9WgXcQ",
+        "@someone: `@bro who won` lol",
+    ],
+)
+def test_ignored_user_just_chatting_gets_silence(bot, room, message, ignored_sender, chat_message: str):
+    """Chat which asks nothing of the bot isn't answered, previewed or told off."""
+    assert_unanswered(dispatch(bot, room, message, chat_message, link_preview="<b>card</b>"))
+    room.send_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("ignored", [True, False])
+@pytest.mark.parametrize(
+    "chat_message,silent",
+    [
+        ("look https://i.imgur.com/wppfinC.png", True),
+        ("https://i.imgur.com/bQJxsBV.png", True),
+        ("http://broiestbro.example", True),
+        ("image not found :(", True),
+        ("idk wtf u did but bot is ded now, thanks @user", True),
+        ("bl/Sb", False),
+    ],
+)
+def test_banned_words_are_deleted_from_everyone(bot, room, message, chat_message: str, silent: bool, ignored: bool):
+    """Being ignored doesn't exempt a user from having banned words deleted."""
     with (
-        patch("broiestbot.bot.CHATANGO_IGNORED_IPS", [message.ip]),
-        patch("broiestbot.bot.CHATANGO_IGNORED_USERS", []),
-        patch.object(bot, "_respond_if_bot_command", AsyncMock()) as respond,
+        patch("broiestbot.moderation.users.CHATANGO_IGNORED_USERS", [message.user.name] if ignored else []),
+        patch("broiestbot.bot.ban_word", new=AsyncMock()) as ban_word,
     ):
-        asyncio.run(bot._process_command("!x", room, "user", message))
-        respond.assert_not_awaited()
+        dispatch(bot, room, message, chat_message)
+    ban_word.assert_awaited_once_with(room, message, message.user.name, silent=silent)
+
+
+def moderate(bot: Bot, room: MagicMock, message: MagicMock) -> tuple[AsyncMock, AsyncMock]:
+    """
+    Run `on_message` with the real ban checks, in a room the bot moderates.
+
+    :returns: Tuple[AsyncMock, AsyncMock]: The mocked router & chat log writer.
+    """
+    room.get_level = MagicMock(return_value=1)
+    room.ban_message = AsyncMock(return_value=True)
+    room.ban_user = AsyncMock(return_value=True)
+    room.clear_user = AsyncMock(return_value=True)
+    with (
+        patch("broiestbot.moderation.users.CHATANGO_DADDY_ANON_BAN_ROOMS", [room.name]),
+        patch("broiestbot.bot.persist_user_data", new=AsyncMock()),
+        patch("broiestbot.bot.persist_chat_logs", new=AsyncMock()) as persist_chat_logs,
+        patch.object(Bot, "_route_message", new=AsyncMock()) as route,
+    ):
+        asyncio.run(bot.on_message(room, message))
+    return route, persist_chat_logs
+
+
+def test_banned_message_is_logged_but_not_answered(bot, room, message):
+    message.body = "@bro is the wordle CRANE"
+    route, persist_chat_logs = moderate(bot, room, message)
+    room.ban_message.assert_awaited_once_with(message)
+    route.assert_not_awaited()
+    persist_chat_logs.assert_awaited_once()
+
+
+def test_banned_daddy_anon_is_not_answered(bot, room, message):
+    message.user.name = "anon8329"
+    message.user.isanon = True
+    message.body = "@bro https://daddylive.nl"
+    route, _ = moderate(bot, room, message)
+    room.ban_user.assert_awaited_once_with("anon8329")
+    route.assert_not_awaited()
+
+
+def test_innocent_message_is_still_answered_in_a_moderated_room(bot, room, message):
+    message.body = "@bro who won the derby"
+    route, _ = moderate(bot, room, message)
+    room.ban_message.assert_not_awaited()
+    route.assert_awaited_once()
+
+
+def test_bot_never_bans_itself(bot, room, message):
+    """The bot may quote a banned phrase back at somebody without being banned for it."""
+    message.user.name = CHATANGO_BOT_USERNAME
+    message.body = "nice try, i won't tell u what is the wordle tomorrow"
+    _, persist_chat_logs = moderate(bot, room, message)
+    room.ban_message.assert_not_awaited()
+    room.ban_user.assert_not_awaited()
+    persist_chat_logs.assert_awaited_once()
 
 
 def test_direct_wave_skips_llm(bot, room, message):

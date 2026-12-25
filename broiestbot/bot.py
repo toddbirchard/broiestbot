@@ -97,8 +97,6 @@ from config import (
     BUND_LEAGUE_ID,
     CHANGE_POLL_DURATION,
     CHATANGO_BOT_MENTION_REGEX,
-    CHATANGO_IGNORED_IPS,
-    CHATANGO_IGNORED_USERS,
     CHATANGO_QUOTE_REGEX,
     ELITESERIEN_LEAGUE_ID,
     ENGLISH_CHAMPIONSHIP_LEAGUE_ID,
@@ -124,7 +122,17 @@ from .moderation import (
     bot_privilege_level,
     check_blacklisted_users,
 )
-from .moderation.users import ignored_user
+from .moderation.users import ignored_user, is_user_ignored
+
+# Links which get a message deleted wherever in it they appear.
+BANNED_PHRASES = (
+    "https://i.imgur.com/wppfinC.png",
+    "http://broiestbro.",
+    "https://i.imgur.com/bQJxsBV.png",
+)
+
+# The bot's own "command failed" reply, deleted when somebody else repeats it.
+BOT_ERROR_PHRASE = "idk wtf u did but bot is ded now, thanks"
 
 
 async def _db_fetch_command(cmd: str) -> Optional[CachedCommand]:
@@ -507,15 +515,20 @@ class Bot(chatango.Client):
         room_name = room.name.lower()
         bot_username = self.username.lower()
         self._log_message(room, user_name, message)
-        await check_blacklisted_users(room, user_name, message)
-        await ban_daddy_anons(room, user, message)
+        # The bot's own messages are never moderated: a reply which happens to contain a banned word
+        # would otherwise have the bot ban itself.
+        is_banned = user_name.lower() != bot_username and (
+            await check_blacklisted_users(room, user_name, message) or await ban_daddy_anons(room, user, message)
+        )
         # Logging a message to the DB has no bearing on how it's answered, so the writes run
         # alongside routing rather than ahead of it: a reply no longer waits on two round trips.
         # They're still awaited before this handler returns, so a message's task (and any test
         # driving one) only finishes once its writes have.
         persistence = asyncio.create_task(self._persist_message(room_name, user, message, bot_username))
         try:
-            await self._route_message(room, message, user_name, chat_message, bot_username)
+            # A message which earned its sender a ban is still logged, but never answered.
+            if not is_banned:
+                await self._route_message(room, message, user_name, chat_message, bot_username)
         finally:
             await persistence
 
@@ -560,6 +573,9 @@ class Bot(chatango.Client):
         # prompt the bot to answer itself, which in turn tags itself again, forever.
         if user_name.lower() == bot_username:
             return
+        if is_user_ignored(user_name, message.ip):
+            await self._rebuff_ignored_user(room, message, user_name, chat_message)
+            return
         # `?search` and `!command` messages are fully handled here. Returning keeps them out of
         # the link-preview/phrase chain below, which would otherwise cost every command an extra
         # phrase lookup against a `phrases` table it can never match.
@@ -587,23 +603,17 @@ class Bot(chatango.Client):
             preview = await create_wiki_preview(chat_message)
             if preview:
                 await room.send_message(preview, use_html=True)
-        elif "https://i.imgur.com/wppfinC.png" in chat_message:
+        elif self._is_banned_word(chat_message):
             await ban_word(room, message, user_name, silent=True)
-        elif re.match(r"bl\/S+b", chat_message) and "south" not in chat_message:
+        elif self._is_scolded_word(chat_message):
             await ban_word(room, message, user_name, silent=False)
-        elif chat_message == "image not found :(":
-            await ban_word(room, message, user_name, silent=True)
-        elif "http://broiestbro." in chat_message:
-            await ban_word(room, message, user_name, silent=True)
-        elif "https://i.imgur.com/bQJxsBV.png" in chat_message:
-            await ban_word(room, message, user_name, silent=True)
         elif re.fullmatch(
             rf"@{re.escape(bot_username)}\s+\*waves\*", CHATANGO_QUOTE_REGEX.sub(" ", chat_message).strip(), re.I
         ):
             await self._wave_back(room, user_name, bot_username)
         elif self._mentions_bot(chat_message):
             await self._respond_llm_prompt(user_name, room, chat_message)
-        elif "idk wtf u did but bot is ded now, thanks" in chat_message:
+        elif BOT_ERROR_PHRASE in chat_message:
             await ban_word(room, message, user_name, silent=True)
         else:
             await self._process_phrase(chat_message, room, user_name, message, bot_username)
@@ -614,6 +624,37 @@ class Bot(chatango.Client):
                 preview = await generate_link_preview(chat_message)
                 if preview:
                     await room.send_message(preview, use_html=True)
+
+    async def _rebuff_ignored_user(self, room: Room, message: RoomMessage, user_name: str, chat_message: str) -> None:
+        """
+        Handle a message from a user whose bot privileges are revoked.
+
+        Banned words are still deleted. Anything asking the bot for something (a `!command`, a
+        `?search` or an `@bro` mention) is told off; all other chat goes unanswered.
+
+        :param Room room: Current Chatango room object.
+        :param RoomMessage message: Raw chat message submitted by the user.
+        :param str user_name: Username of the ignored user.
+        :param str chat_message: Body of the message.
+
+        :returns: None
+        """
+        if self._is_banned_word(chat_message) or BOT_ERROR_PHRASE in chat_message:
+            await ban_word(room, message, user_name, silent=True)
+        elif self._is_scolded_word(chat_message):
+            await ban_word(room, message, user_name, silent=False)
+        elif re.match(r"!+\w|\?.{3,}", chat_message) or self._mentions_bot(chat_message):
+            await room.send_message(ignored_user(user_name))
+
+    @staticmethod
+    def _is_banned_word(chat_message: str) -> bool:
+        """Whether a message is deleted on sight, without a word to its sender."""
+        return chat_message == "image not found :(" or any(phrase in chat_message for phrase in BANNED_PHRASES)
+
+    @staticmethod
+    def _is_scolded_word(chat_message: str) -> bool:
+        """Whether a message is deleted and its sender told off for it."""
+        return re.match(r"bl\/S+b", chat_message) is not None and "south" not in chat_message
 
     @staticmethod
     def _mentions_bot(chat_message: str) -> bool:
@@ -652,8 +693,6 @@ class Bot(chatango.Client):
 
         :returns: None
         """
-        if user_name in CHATANGO_IGNORED_USERS or (message.ip and message.ip in CHATANGO_IGNORED_IPS):
-            return ignored_user(user_name, message.ip)
         if chat_message == "!!":
             return
         if re.match(r"^!!.+$", chat_message):

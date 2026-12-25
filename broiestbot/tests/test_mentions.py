@@ -126,8 +126,8 @@ def dispatch(bot: Bot, room: MagicMock, message: MagicMock, chat_message: str) -
     """
     message.body = chat_message
     with (
-        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock()),
-        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock()),
+        patch("broiestbot.bot.check_blacklisted_users", new=AsyncMock(return_value=False)),
+        patch("broiestbot.bot.ban_daddy_anons", new=AsyncMock(return_value=False)),
         patch("broiestbot.bot.persist_user_data", new=AsyncMock()),
         patch("broiestbot.bot.persist_chat_logs", new=AsyncMock()),
         patch.object(Bot, "_respond_llm_prompt", new=AsyncMock()) as llm_prompt,
