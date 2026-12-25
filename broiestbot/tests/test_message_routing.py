@@ -106,6 +106,21 @@ def test_short_question_mark_message_still_falls_through(bot, room, message):
     mocks["process_phrase"].assert_awaited_once()
 
 
+@pytest.mark.parametrize("chat_message", ["????", "??????", "??query for video", "?? query for video", "? ?query"])
+def test_multiple_question_marks_are_not_a_search(bot, room, message, chat_message: str):
+    """More than one leading `?` is ordinary chat, not a YouTube search."""
+    mocks = dispatch(bot, room, message, chat_message)
+    mocks["yt_search"].assert_not_called()
+    mocks["process_phrase"].assert_awaited_once()
+    room.send_message.assert_not_awaited()
+
+
+def test_question_mark_later_in_search_is_kept(bot, room, message):
+    """Only leading question marks rule out a search."""
+    mocks = dispatch(bot, room, message, "?who shot jr??")
+    mocks["yt_search"].assert_called_once_with("who shot jr??")
+
+
 def test_command_skips_link_preview_chain(bot, room, message):
     """A command carrying a YouTube link is a command, not a link to preview."""
     mocks = dispatch(bot, room, message, "!tune https://www.youtube.com/watch?v=dQw4w9WgXcQ")
@@ -340,6 +355,8 @@ def test_ignored_user_asking_for_something_is_told_off(bot, room, message, ignor
         "just chatting",
         "tm",
         "???",
+        "??????",
+        "??query for video",
         "!!!",
         "https://news.example.com/story",
         "https://youtu.be/dQw4w9WgXcQ",
