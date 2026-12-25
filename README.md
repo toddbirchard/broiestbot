@@ -81,7 +81,7 @@ make clean    # remove caches, logs, & the virtualenv
 
 \`make test\` runs the bot and client unit suites with placeholder credentials and writes \`.reports/index.html\`. Tests ignore the application’s \`.env\`. The database module expects a CA certificate in \`creds/ca-certificate.crt\`. CI generates a temporary one for unit tests.
 
-For integration tests, export \`TEST_MYSQL_URI\` using the \`mysql+pymysql\` driver and a dedicated test server with a trusted CA. Run \`make integration\`. The account needs permission to create and drop a temporary database. Each run creates its own randomly named schema, seeds triggers and removes that schema on teardown. The database name in the URL is ignored.
+For integration tests, export \`TEST_MYSQL_URI\` using the \`mysql+pymysql\` driver and a dedicated test server with a trusted CA. Run \`make integration\`. The account needs permission to create and drop a temporary database. Each run creates its own randomly named schema, seeds triggers and removes that schema on teardown. The database name in the URL is ignored. CI runs this suite on every pull request against a throwaway MySQL container.
 
 On the UNIX socket, \`/live\` checks the supervisor. The default endpoint returns 200 once at least one room has completed its handshake and remains connected. It returns 503 during startup or when no room is available. An unexpected client exit triggers a retry after five seconds.
 

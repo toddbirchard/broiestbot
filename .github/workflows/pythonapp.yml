@@ -32,7 +32,7 @@ jobs:
         mkdir -p creds
         openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null \
           -out creds/ca-certificate.crt -days 1 -subj '/CN=ci'
-        # The disposable MySQL suite runs separately with --mysql.
+        # The disposable MySQL suite runs in the `integration` job.
         python -m pytest broiestbot clients -q
     - name: Lint with flake8
       run: |
@@ -40,3 +40,59 @@ jobs:
         flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
         # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
         flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+
+  integration:
+
+    runs-on: ubuntu-latest
+
+    services:
+      # Lives only as long as this job, so its password is a placeholder rather than a secret.
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+        ports:
+        - 3306:3306
+        # Ping over TCP: the image's first-boot setup server listens on the socket only.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install dependencies
+      run: |
+        python3 -m pip install --upgrade pip
+        python3 -m pip install pytest
+        python3 -m pip install -r requirements.txt
+    - name: Give MySQL a trusted TLS certificate
+      env:
+        MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+      run: |
+        # The app verifies the server's certificate & hostname, which MySQL's self-generated
+        # one fails. Issue one for 127.0.0.1 from a throwaway CA and hot-load it.
+        mkdir -p creds
+        certs="$(mktemp -d)"
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=ci-ca' \
+          -keyout "$certs/ca-key.pem" -out creds/ca-certificate.crt
+        openssl req -newkey rsa:2048 -nodes -subj '/CN=127.0.0.1' \
+          -keyout "$certs/server-key.pem" -out "$certs/server.csr"
+        openssl x509 -req -in "$certs/server.csr" -days 1 -CAcreateserial \
+          -CA creds/ca-certificate.crt -CAkey "$certs/ca-key.pem" \
+          -extfile <(echo 'subjectAltName=IP:127.0.0.1') -out "$certs/server-cert.pem"
+        # `docker cp` keeps the runner's ownership, so the mysql user needs read access.
+        chmod 644 "$certs/server-key.pem"
+        docker cp creds/ca-certificate.crt "$MYSQL_CONTAINER:/var/lib/mysql/ca.pem"
+        docker cp "$certs/server-cert.pem" "$MYSQL_CONTAINER:/var/lib/mysql/server-cert.pem"
+        docker cp "$certs/server-key.pem" "$MYSQL_CONTAINER:/var/lib/mysql/server-key.pem"
+        docker exec "$MYSQL_CONTAINER" mysql -uroot -pci -e 'ALTER INSTANCE RELOAD TLS'
+    - name: Run database tests
+      env:
+        TEST_MYSQL_URI: mysql+pymysql://root:ci@127.0.0.1:3306/
+      run: python -m pytest tests --mysql -v
