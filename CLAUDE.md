@@ -235,6 +235,17 @@ Three guardrails hang off that choke point:
 A failed `?<query>` search answers with `YOUTUBE_FAILURE_RESPONSE` rather than staying silent — the
 user explicitly asked. An automatic link preview stays silent, since nobody asked for it.
 
+### X Post Previews
+
+`commands/previews.py:generate_twitter_preview` previews links to x.com and twitter.com posts
+(`X_POST_URL_REGEX`). A message *starting* with the link is claimed by its own branch of `on_message`;
+a link later in a message is previewed from the final `else`, so it never outranks an `@bro` prompt.
+
+X's own API bills per post read, so posts come from two free, keyless mirrors: FxTwitter, then
+vxtwitter when FxTwitter has nothing. Requests must carry `X_PREVIEW_USER_AGENT`: vxtwitter answers a
+browser-like `Mozilla/5.0` user agent with a Cloudflare 403. Only the post ID is sent, and every
+refusal is logged as a warning, while chat gets silence.
+
 ### Generic Link Previews
 
 Any link which reaches the final `else` of `on_message` — i.e. not claimed by the YouTube / X /

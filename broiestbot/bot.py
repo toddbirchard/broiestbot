@@ -110,6 +110,7 @@ from config import (
     LIGUE_ONE_ID,
     PRIMEIRA_LIGA_ID,
     REMINDER_POLL_INTERVAL,
+    X_POST_URL_REGEX,
     YOUTUBE_VIDEO_ID_REGEX,
 )
 
@@ -579,7 +580,7 @@ class Bot(chatango.Client):
             preview = await asyncio.to_thread(generate_youtube_video_preview, chat_message)
             if preview:
                 await room.send_message(preview, use_html=True)
-        elif re.match(r"((https?):\/\/)?(www.)?x\.com(\/@?(\w){1,15})\/status\/[0-9]{19}", chat_message):
+        elif X_POST_URL_REGEX.match(chat_message):
             preview = await generate_twitter_preview(chat_message)
             if preview:
                 await room.send_message(preview, use_html=True)
@@ -611,7 +612,8 @@ class Bot(chatango.Client):
             # whole message exactly, so the two never compete; the phrase reply goes first as it
             # costs one query, where a preview can wait several seconds on a slow site.
             if "bot" not in user_name and "lmao" not in user_name:
-                preview = await generate_link_preview(chat_message)
+                # An X post linked partway through a message lands here, so as not to outrank `@bro`.
+                preview = await generate_twitter_preview(chat_message) or await generate_link_preview(chat_message)
                 if preview:
                     await room.send_message(preview, use_html=True)
 

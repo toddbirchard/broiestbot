@@ -488,6 +488,25 @@ LINK_PREVIEW_USER_AGENT = (
     "facebookexternalhit/1.1 Twitterbot/1.0"
 )
 
+# X post previews
+# -------------------------------------------------
+# A link to one post on x.com or twitter.com (scheme optional), capturing the post ID. The lookbehind
+# keeps it from matching inside another URL or a longer hostname (`netflix.com`).
+X_POST_URL_REGEX = re.compile(
+    r"(?<![\w.@/=&?-])(?:https?://)?(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com"
+    r"/(?:i/web|@?\w{1,15})/status(?:es)?/(\d{1,20})\b",
+    re.IGNORECASE,
+)
+
+# Free, keyless mirrors of X's post data, tried in this order. X's own API bills per post read.
+FXTWITTER_API_URL = "https://api.fxtwitter.com/2/status/{post_id}"
+VXTWITTER_API_URL = "https://api.vxtwitter.com/i/status/{post_id}"
+X_PREVIEW_REQUEST_TIMEOUT = 8
+
+# Both mirrors want clients to say who they are: vxtwitter's Cloudflare layer answers a browser-like
+# `Mozilla/5.0` user agent with a 403 challenge page.
+X_PREVIEW_USER_AGENT = "broiestbot/1.0 (+https://github.com/toddbirchard/broiestbot)"
+
 # New Reddit serves link unfurlers a stub page: a generic "Explore this post" description and a
 # branded placeholder card as `og:image`, identical for every post. Old Reddit still serves the
 # post's own text and image, so Reddit links are fetched from there instead — at every redirect
@@ -1468,7 +1487,6 @@ CHATGPT_LLM_MODEL = getenv("CHATGPT_LLM_MODEL", "gpt-5.5")
 
 # Twitter (Unused)
 # -------------------------------------------------
-TWITTER_API_V1_ENDPOINT = "https://api.twitter.com/1.1/statuses/lookup.json"
 TWITTER_CONSUMER_KEY = getenv("TWITTER_API_KEY")
 TWITTER_CONSUMER_SECRET = getenv("TWITTER_API_SECRET")
 TWITTER_BEARER_TOKEN = getenv("TWITTER_BEARER_TOKEN")
