@@ -72,6 +72,8 @@ Tests live beside the code they cover (`broiestbot/commands/<domain>/tests/`), w
 2. Implement the handler in the relevant `broiestbot/commands/<domain>` module: `async def` using `get_http_session()` if it calls an HTTP API, otherwise a plain `def`.
 3. Export it from `broiestbot/commands/__init__.py`.
 4. Add an `elif cmd_type == "<your_type>"` branch in `Bot.create_message` (`broiestbot/bot.py`) — `await` an async handler, or `await asyncio.to_thread(...)` a blocking one.
+5. If the handler can't do anything without an argument, add its type to `COMMAND_ARGUMENTS` in
+   `broiestbot/commands/usage.py`, so the bare command replies with what to type instead of the "bot is ded" fallback.
 
 `type = "reserved"` is a sentinel meaning "another bot owns this command" — it is matched and ignored, never responded to.
 
