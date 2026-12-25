@@ -1492,8 +1492,3 @@ TWITTER_CONSUMER_SECRET = getenv("TWITTER_API_SECRET")
 TWITTER_BEARER_TOKEN = getenv("TWITTER_BEARER_TOKEN")
 TWITTER_ACCESS_TOKEN = getenv("TWITTER_ACCESS_TOKEN")
 TWITTER_TOKEN_SECRET = getenv("TWITTER_TOKEN_SECRET")
-
-# Datadog (Unused)
-# -------------------------------------------------
-DDOG_APP_KEY = getenv("DDOG_APP_KEY")
-DDOG_API_KEY = getenv("DDOG_API_KEY")

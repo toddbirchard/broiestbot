@@ -1,5 +1,7 @@
 """ASGI entry point — runs the bot inside uvicorn's event loop via lifespan."""
 
+import tracing  # noqa: F401  # isort: skip  # Patches libraries as they're imported, so this must stay the first import.
+
 import asyncio
 from typing import List, Optional
 

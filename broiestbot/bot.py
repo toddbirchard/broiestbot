@@ -6,6 +6,7 @@ from typing import List, Optional, Tuple, Union
 
 import chatango
 from chatango import Room, RoomMessage, User
+from ddtrace.trace import tracer
 from emoji import emojize
 from logger import LOGGER
 
@@ -135,6 +136,19 @@ BANNED_PHRASES = (
 
 # The bot's own "command failed" reply, deleted when somebody else repeats it.
 BOT_ERROR_PHRASE = "idk wtf u did but bot is ded now, thanks"
+
+
+def name_trace(resource: str) -> None:
+    """
+    Name the current message's trace after whatever it triggered, so Datadog groups like with like.
+
+    :param str resource: Name of the command or feature. Never raw chat, which would make every trace unique.
+
+    :returns: None
+    """
+    span = tracer.current_root_span()
+    if span is not None:
+        span.resource = resource
 
 
 async def _db_fetch_command(cmd: str) -> Optional[CachedCommand]:
@@ -544,6 +558,7 @@ class Bot(chatango.Client):
             language="en",
         )
 
+    @tracer.wrap("chat.message", resource="message")
     async def on_message(self, room: Room, message: RoomMessage) -> None:
         """
         Triggers upon every chat message to parse commands, validate users, and save chat logs.
@@ -558,6 +573,7 @@ class Bot(chatango.Client):
         user_name = user.name
         room_name = room.name.lower()
         bot_username = self.username.lower()
+        tracer.current_span().set_tag("room", room_name)
         self._log_message(room, user_name, message)
         # The bot's own messages are never moderated: a reply which happens to contain a banned word
         # would otherwise have the bot ban itself.
@@ -628,6 +644,7 @@ class Bot(chatango.Client):
             # A `?search` is an explicit ask, so it's always answered: `search_youtube_video`
             # returns an excuse rather than nothing when YouTube can't be scraped.
             if search_query:
+                name_trace("?search")
                 yt_video_result = await asyncio.to_thread(search_youtube_video, search_query)
                 if yt_video_result:
                     await room.send_message(yt_video_result, use_html=True)
@@ -800,6 +817,7 @@ class Bot(chatango.Client):
             LOGGER.info(f"Ignoring reserved command `{cmd}`")
             return None
         elif command is not None:
+            name_trace(f"!{cmd.lower()}")
             response = await self.create_message(
                 command.type,
                 command.response,
@@ -843,6 +861,7 @@ class Bot(chatango.Client):
         """
         query = message.replace("!", "").lower().strip()
         if len(query) > 1:
+            name_trace("!!search")
             image = await klipy_image_search(query)
             if image:
                 await room.send_message(image)
@@ -872,6 +891,7 @@ class Bot(chatango.Client):
 
         :returns: None
         """
+        name_trace("@bro")
         LOGGER.debug(f"Generating LLM response for message directed at bot in room {room.name}")
         response = await generate_llm_response(user_name, room.name, list(room.history), chat_message)
         if response:
