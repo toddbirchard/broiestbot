@@ -2,9 +2,10 @@
 
 ![Python](https://img.shields.io/badge/python-^3.12-blue.svg?longCache=true&style=flat-square&colorA=4c566a&colorB=5e81ac&logo=Python&logoColor=white)
 ![Chatango](https://img.shields.io/badge/chatango--lib-async-blue.svg?longCache=true&style=flat-square&colorA=4c566a&colorB=5e81ac&logo=ChatBot&logoColor=white)
-![Uvicorn](https://img.shields.io/badge/Uvicorn-^0.34.0-red.svg?longCache=true&style=flat-square&colorA=4c566a&colorB=5e81ac&logo=gunicorn&logoColor=white)
-![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-^2.0-red.svg?longCache=true&style=flat-square&logo=scala&logoColor=white&colorA=4c566a&colorB=bf616a)
-![Anthropic](https://img.shields.io/badge/Anthropic-^0.100.0-red.svg?longCache=true&style=flat-square&colorA=4c566a&colorB=bf616a&logo=Anthropic&logoColor=white)
+![Uvicorn](https://img.shields.io/badge/Uvicorn-^0.58.0-red.svg?longCache=true&style=flat-square&colorA=4c566a&colorB=5e81ac&logo=gunicorn&logoColor=white)
+![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-^2.1.10-red.svg?longCache=true&style=flat-square&logo=scala&logoColor=white&colorA=4c566a&colorB=bf616a)
+![Anthropic](https://img.shields.io/badge/Anthropic-^2.24.0-red.svg?longCache=true&style=flat-square&colorA=4c566a&colorB=bf616a&logo=Anthropic&logoColor=white)
+[![CI](https://img.shields.io/github/actions/workflow/status/toddbirchard/broiestbot/pythonapp.yml?branch=main&style=flat-square&label=CI&labelColor=4c566a&logo=GitHubActions&logoColor=white)](https://github.com/toddbirchard/broiestbot/actions/workflows/pythonapp.yml?query=branch%3Amain)
 ![GitHub Last Commit](https://img.shields.io/github/last-commit/toddbirchard/broiestbot.svg?style=flat-square&colorA=4c566a&logo=GitHub&colorB=a3be8c)
 [![GitHub Issues](https://img.shields.io/github/issues/toddbirchard/broiestbot.svg?style=flat-square&colorA=4c566a&logo=GitHub&colorB=ebcb8b)](https://github.com/toddbirchard/broiestbot/issues)
 [![GitHub Stars](https://img.shields.io/github/stars/toddbirchard/broiestbot.svg?style=flat-square&colorA=4c566a&logo=GitHub&colorB=ebcb8b)](https://github.com/toddbirchard/broiestbot/stargazers)
