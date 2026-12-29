@@ -1,12 +1,13 @@
 """Anthropic-backed LLM client: server-side fallbacks, `web_search`, `web_fetch`, vision & `pause_turn` resumption."""
 
 from functools import cached_property
-from typing import ClassVar, List, Optional, Type
+from typing import ClassVar, List, Optional, Type, Union
 
 from anthropic import APIError, AsyncAnthropic, BadRequestError, RateLimitError
 
 from config import ANTHROPIC_API_KEY, ANTHROPIC_LLM_MODEL
 
+from .animation import FRAME_MEDIA_TYPE, Animation
 from .base import BaseLLMClient, LLMRefusalError
 
 
@@ -33,8 +34,8 @@ class AnthropicClient(BaseLLMClient):
     # Prompt caching, at the default 5-minute TTL. See `_system_blocks` for what's cached and why.
     CACHE_CONTROL: ClassVar[dict] = {"type": "ephemeral"}
 
-    # Vision. Claude fetches the image itself from a `url` source, same as `web_fetch` above, so
-    # `_attach_images` needs no local download step. `VISION_MAX_IMAGES` is inherited from
+    # Vision. Claude fetches a still image itself from a `url` source, same as `web_fetch` above;
+    # only an animation is downloaded here, to be sent as frames (see `_load_images`). `VISION_MAX_IMAGES` is inherited from
     # `BaseLLMClient`. Unlike OpenAI there is no `detail` knob to shrink the token cost of a given
     # image — cost instead scales with the image's own resolution — so the image cap is what keeps
     # this bounded.
@@ -120,9 +121,9 @@ class AnthropicClient(BaseLLMClient):
                 }
             )
         if images:
-            request["messages"] = self._attach_images(messages, images)
+            request["messages"] = self._attach_images(messages, await self._load_images(images))
             request["system"].append({"type": "text", "text": self.vision_prompt})
-        message = await self._create(request, images)
+        message = await self._create(request, messages, images)
         for _ in range(self.MAX_PAUSE_TURN_RESUMES):
             if message.stop_reason != "pause_turn":
                 break
@@ -140,7 +141,7 @@ class AnthropicClient(BaseLLMClient):
             return self.format_response_for_html(raw_response)
         return None
 
-    async def _create(self, request: dict, images: List[str]):
+    async def _create(self, request: dict, messages: list, images: List[str]):
         """
         Send the request, dropping the images rather than the whole reply if they're rejected.
 
@@ -150,7 +151,8 @@ class AnthropicClient(BaseLLMClient):
         user their answer instead of just the picture.
 
         :param dict request: Fully-built request kwargs.
-        :param List[str] images: Images attached to it, if any.
+        :param list messages: The formatted chat history as it was before any image was attached.
+        :param List[str] images: URLs of the images attached to it, if any.
 
         :returns: Response returned by the Anthropic API.
         """
@@ -163,12 +165,7 @@ class AnthropicClient(BaseLLMClient):
             from logger import LOGGER
 
             LOGGER.warning(f"Retrying LLM request without unreadable image(s) {images}: {e}")
-            request["messages"] = [dict(message) for message in request["messages"]]
-            for message in request["messages"]:
-                if not isinstance(message["content"], str):
-                    message["content"] = "\n".join(
-                        block["text"] for block in message["content"] if block["type"] == "text"
-                    )
+            request["messages"] = messages
             request["system"] = [block for block in request["system"] if block["text"] != self.vision_prompt]
             return await self.client.beta.messages.create(**request)
 
@@ -192,7 +189,7 @@ class AnthropicClient(BaseLLMClient):
             blocks.append({"type": "text", "text": self.link_prompt})
         return blocks
 
-    def _attach_images(self, messages: list, images: List[str]) -> list:
+    def _attach_images(self, messages: list, images: List[Union[str, Animation]]) -> list:
         """
         Hoist the images onto the turn which tagged the bot.
 
@@ -201,7 +198,7 @@ class AnthropicClient(BaseLLMClient):
         hold an image block. The caller's messages are left untouched.
 
         :param messages: The formatted chat history, oldest first.
-        :param List[str] images: Image URLs to attach.
+        :param List[Union[str, Animation]] images: Image URLs, or stills from an animation, to attach.
 
         :returns list: A copy of the history with the images attached, or it unchanged if there is
             no user turn to attach them to.
@@ -217,10 +214,29 @@ class AnthropicClient(BaseLLMClient):
             **messages[target],
             "content": [
                 {"type": "text", "text": messages[target]["content"]},
-                *({"type": "image", "source": {"type": "url", "url": url}} for url in images),
+                *(block for image in images for block in self._image_blocks(image)),
             ],
         }
         return attached
+
+    @staticmethod
+    def _image_blocks(image: Union[str, Animation]) -> List[dict]:
+        """
+        Build the content blocks showing Claude one image.
+
+        :param Union[str, Animation] image: Image URL, or stills from an animation.
+
+        :returns List[dict]: One `image` block for a URL; a label & one block per still for an animation.
+        """
+        if isinstance(image, str):
+            return [{"type": "image", "source": {"type": "url", "url": image}}]
+        return [
+            {"type": "text", "text": image.label},
+            *(
+                {"type": "image", "source": {"type": "base64", "media_type": FRAME_MEDIA_TYPE, "data": frame}}
+                for frame in image.frames
+            ),
+        ]
 
     @staticmethod
     def _reply_text(message) -> Optional[str]:

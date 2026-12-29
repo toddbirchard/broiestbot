@@ -1,12 +1,13 @@
 """OpenAI-backed LLM client: the Responses API, plus `web_search` & vision on a link from chat."""
 
 from functools import cached_property
-from typing import ClassVar, List, Optional, Type
+from typing import ClassVar, List, Optional, Type, Union
 
 from openai import APIError, AsyncOpenAI, BadRequestError, RateLimitError
 
 from config import CHATGPT_API_KEY, CHATGPT_LLM_MODEL
 
+from .animation import FRAME_MEDIA_TYPE, Animation
 from .base import BaseLLMClient, LLMRefusalError
 
 
@@ -86,9 +87,9 @@ class OpenAIClient(BaseLLMClient):
         # resumed turn by turn the way Anthropic's is.
         request["max_tool_calls"] = self.WEB_SEARCH_MAX_USES
         if images:
-            request["input"] = self._attach_images(messages, images)
+            request["input"] = self._attach_images(messages, await self._load_images(images))
             request["instructions"] += self.vision_prompt
-        response = await self._create(request, images)
+        response = await self._create(request, messages, images)
         refusal = self._refusal(response)
         if refusal:
             raise LLMRefusalError(f"Prompt declined ({refusal})")
@@ -97,7 +98,7 @@ class OpenAIClient(BaseLLMClient):
             return self.format_response_for_html(raw_response)
         return None
 
-    async def _create(self, request: dict, images: List[str]):
+    async def _create(self, request: dict, messages: list, images: List[str]):
         """
         Send the request, dropping the images rather than the whole reply if they're rejected.
 
@@ -107,7 +108,8 @@ class OpenAIClient(BaseLLMClient):
         answer instead of just the picture.
 
         :param dict request: Fully-built request kwargs.
-        :param List[str] images: Images attached to it, if any.
+        :param list messages: The formatted chat history as it was before any image was attached.
+        :param List[str] images: URLs of the images attached to it, if any.
 
         :returns: Response returned by the OpenAI Responses API.
         """
@@ -120,16 +122,11 @@ class OpenAIClient(BaseLLMClient):
             from logger import LOGGER
 
             LOGGER.warning(f"Retrying LLM request without unreadable image(s) {images}: {e}")
-            request["input"] = [dict(message) for message in request["input"]]
-            for message in request["input"]:
-                if not isinstance(message["content"], str):
-                    message["content"] = "\n".join(
-                        part["text"] for part in message["content"] if part["type"] == "input_text"
-                    )
+            request["input"] = messages
             request["instructions"] = request["instructions"].removesuffix(self.vision_prompt)
             return await self.client.responses.create(**request)
 
-    def _attach_images(self, messages: list, images: List[str]) -> list:
+    def _attach_images(self, messages: list, images: List[Union[str, Animation]]) -> list:
         """
         Hoist the images onto the turn which tagged the bot.
 
@@ -138,7 +135,7 @@ class OpenAIClient(BaseLLMClient):
         hold an `input_image`. The caller's messages are left untouched.
 
         :param messages: The formatted chat history, oldest first.
-        :param List[str] images: Image URLs to attach.
+        :param List[Union[str, Animation]] images: Image URLs, or stills from an animation, to attach.
 
         :returns list: A copy of the history with the images attached, or it unchanged if there is
             no user turn to attach them to.
@@ -154,10 +151,32 @@ class OpenAIClient(BaseLLMClient):
             **messages[target],
             "content": [
                 {"type": "input_text", "text": messages[target]["content"]},
-                *({"type": "input_image", "image_url": url, "detail": self.VISION_IMAGE_DETAIL} for url in images),
+                *(part for image in images for part in self._image_parts(image)),
             ],
         }
         return attached
+
+    def _image_parts(self, image: Union[str, Animation]) -> List[dict]:
+        """
+        Build the content parts showing ChatGPT one image.
+
+        :param Union[str, Animation] image: Image URL, or stills from an animation.
+
+        :returns List[dict]: One `input_image` for a URL; a label & one part per still for an animation.
+        """
+        if isinstance(image, str):
+            return [{"type": "input_image", "image_url": image, "detail": self.VISION_IMAGE_DETAIL}]
+        return [
+            {"type": "input_text", "text": image.label},
+            *(
+                {
+                    "type": "input_image",
+                    "image_url": f"data:{FRAME_MEDIA_TYPE};base64,{frame}",
+                    "detail": self.VISION_IMAGE_DETAIL,
+                }
+                for frame in image.frames
+            ),
+        ]
 
     @staticmethod
     def _reply_text(response) -> Optional[str]:

@@ -38,6 +38,7 @@ class FakeResponse:
         text: Optional[str] = None,
         reason: str = "OK",
         headers: Optional[Dict[str, str]] = None,
+        body: Optional[bytes] = None,
     ):
         self.status = status
         self.reason = reason
@@ -48,7 +49,7 @@ class FakeResponse:
         self.content_type = content_type.split(";")[0].strip().lower()
         charset = content_type.partition("charset=")[2].strip()
         self.charset = charset or None
-        self.content = FakeStream(self._text.encode())
+        self.content = FakeStream(self._text.encode() if body is None else body)
 
     async def json(self, *_args, **_kwargs) -> Any:
         if self._json is None:

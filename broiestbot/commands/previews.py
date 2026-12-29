@@ -1,9 +1,7 @@
 """Generate link previews for URLs posted in chat."""
 
 import asyncio
-import ipaddress
 import json
-import socket
 from html import escape, unescape
 from typing import Any, Dict, Iterator, Optional, Tuple, cast
 from urllib.parse import ParseResult, urljoin, urlparse
@@ -11,7 +9,7 @@ from urllib.parse import ParseResult, urljoin, urlparse
 from aiohttp import ClientError
 from bs4 import BeautifulSoup, Tag
 from emoji import emojize
-from http_client import get_http_session, request_timeout
+from http_client import get_http_session, is_public_host, request_timeout
 from logger import LOGGER
 
 from config import (
@@ -127,7 +125,7 @@ async def fetch_page_head(url: str) -> Optional[Tuple[bytes, str, Optional[str]]
         if _is_excluded_url(url, parsed.hostname.lower()):
             LOGGER.info(f"Not previewing `{url}`: redirected to an excluded host or URL.")
             return None
-        if not await _is_public_host(parsed.hostname):
+        if not await is_public_host(parsed.hostname):
             LOGGER.warning(f"Refusing to preview `{url}`: host is not on the public internet.")
             return None
         async with session.get(
@@ -336,35 +334,6 @@ def format_link_preview(metadata: Dict[str, Optional[str]], url: str) -> Optiona
     if image:
         preview += f"\n{image}\n"
     return preview
-
-
-async def _is_public_host(host: str) -> bool:
-    """
-    Check a host resolves only to public internet addresses.
-
-    Fails closed: a host which doesn't resolve, or resolves to *any* loopback, private, link-local
-    or otherwise reserved address, is refused.
-
-    :param str host: Hostname or IP literal.
-
-    :returns: bool
-    """
-    try:
-        addresses = [ipaddress.ip_address(host.strip("[]"))]
-    except ValueError:
-        try:
-            infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        except OSError:
-            return False
-        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if not addresses:
-        return False
-    for address in addresses:
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
-        if not address.is_global or address.is_multicast:
-            return False
-    return True
 
 
 def _host_matches(host: str, domains: Tuple[str, ...]) -> bool:
