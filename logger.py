@@ -2,6 +2,7 @@
 
 import json
 import re
+import traceback
 from datetime import datetime
 from queue import Full, Queue
 from sys import stdout
@@ -54,6 +55,12 @@ def json_formatter(record: dict) -> str:
     # `ddtrace` adds these to every record. The trace ID is "0" for a log written outside any trace.
     if record.get("dd.trace_id", "0") != "0":
         log["trace"] = {key: record[key] for key in ("dd.trace_id", "dd.span_id")}
+    # Datadog reads these standard attributes as the error's type & stack trace.
+    if record["extra"].get("traceback"):
+        log["exception"] = {
+            "error.kind": record["exception"].type.__name__,
+            "error.stack": record["extra"]["traceback"],
+        }
     if log["level"] in ("ERROR", "CRITICAL"):
         serialized = serialize_error(log)
     else:
@@ -84,6 +91,7 @@ def serialize_chat_message(log: dict) -> str:
             "room": chat_data["room"],
             "user": chat_data["user"],
             **log.get("trace", {}),
+            **log.get("exception", {}),
         }
         if chat_data["ip"] and chat_data["ip"] != MISSING_IP_PLACEHOLDER:
             subset["ip"] = chat_data["ip"]
@@ -117,6 +125,7 @@ def serialize_default(log: dict, error: Optional[str] = None) -> str:
         "level": log["level"],
         "message": log["message"],
         **log.get("trace", {}),
+        **log.get("exception", {}),
     }
     if error:
         subset["error"] = error
@@ -138,16 +147,35 @@ def construct_json_from_corrupted_log(log: str) -> dict:
     }
 
 
-def _redact(record: dict) -> None:
-    """Sanitize credentials before any log sink sees the record."""
-    message = record["message"]
+def _redact_text(text: str) -> str:
+    """
+    Strip credentials out of text bound for the logs.
+
+    :param str text: Log message or traceback.
+
+    :returns: str
+    """
     if KLIPY_API_KEY:
-        message = message.replace(KLIPY_API_KEY, "[redacted]")
-    if "?" in message:
-        message = re.sub(
-            r"(?i)([?&](?:api_?key|access_key|access_token|client_secret|token)=)[^&\s'\"]+", r"\1[redacted]", message
+        text = text.replace(KLIPY_API_KEY, "[redacted]")
+    if "?" in text:
+        text = re.sub(
+            r"(?i)([?&](?:api_?key|access_key|access_token|client_secret|token)=)[^&\s'\"]+", r"\1[redacted]", text
         )
-    record["message"] = message
+    return text
+
+
+def _redact(record: dict) -> None:
+    """
+    Sanitize credentials before any log sink sees the record.
+
+    The traceback is rendered here rather than with Loguru's `{exception}`: an exception's own text can
+    quote a URL carrying an API key, and `{exception}` would write it out unredacted. The standard
+    library's rendering also leaves out variable values, which Loguru's includes by default.
+    """
+    record["message"] = _redact_text(record["message"])
+    exception = record["exception"]
+    if exception is not None and exception.type is not None:
+        record["extra"]["traceback"] = _redact_text("".join(traceback.format_exception(*exception)))
 
 
 def _alert_sink():
@@ -195,19 +223,41 @@ def log_formatter(record: dict) -> str:
 
     :returns: str
     """
+    trace = "{extra[traceback]}" if record["extra"].get("traceback") else ""
     if record["level"].name == "TRACE":
-        return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #d2eaff>{level}</fg #d2eaff>: <light-white>{message}</light-white>\n"
+        return (
+            "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #d2eaff>{level}</fg #d2eaff>: <light-white>{message}</light-white>\n"
+            + trace
+        )
     if record["level"].name == "INFO":
-        return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #98bedf>{level}</fg #98bedf>: <light-white>{message}</light-white>\n"
+        return (
+            "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #98bedf>{level}</fg #98bedf>: <light-white>{message}</light-white>\n"
+            + trace
+        )
     if record["level"].name == "WARNING":
-        return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> |  <fg #b09057>{level}</fg #b09057>: <light-white>{message}</light-white>\n"
+        return (
+            "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> |  <fg #b09057>{level}</fg #b09057>: <light-white>{message}</light-white>\n"
+            + trace
+        )
     if record["level"].name == "SUCCESS":
-        return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #6dac77>{level}</fg #6dac77>: <light-white>{message}</light-white>\n"
+        return (
+            "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #6dac77>{level}</fg #6dac77>: <light-white>{message}</light-white>\n"
+            + trace
+        )
     if record["level"].name == "ERROR":
-        return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #a35252>{level}</fg #a35252>: <light-white>{message}</light-white>\n"
+        return (
+            "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #a35252>{level}</fg #a35252>: <light-white>{message}</light-white>\n"
+            + trace
+        )
     if record["level"].name == "CRITICAL":
-        return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #521010>{level}</fg #521010>: <light-white>{message}</light-white>\n"
-    return "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #98bedf>{level}</fg #98bedf>: <light-white>{message}</light-white>\n"
+        return (
+            "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #521010>{level}</fg #521010>: <light-white>{message}</light-white>\n"
+            + trace
+        )
+    return (
+        "<fg #5278a3>{time:MM-DD-YYYY HH:mm:ss}</fg #5278a3> | <fg #98bedf>{level}</fg #98bedf>: <light-white>{message}</light-white>\n"
+        + trace
+    )
 
 
 def create_logger():

@@ -398,6 +398,10 @@ class BaseLLMClient:
         serves images directly, which is what catches the extensionless ones (Twitter puts the
         format in `?format=jpg`).
 
+        `http://` links are upgraded to `https://`, since Claude rejects a request carrying any image
+        which isn't HTTPS. Chatango shares its own uploads as `http://ust.chatango.com/...`, but serves
+        them over HTTPS too.
+
         :param str text: Chat message body, or a formatted history entry.
 
         :returns List[str]: Image URLs found, in order, without duplicates.
@@ -409,7 +413,10 @@ class BaseLLMClient:
             is_image = parsed.path.lower().endswith(IMAGE_FILE_EXTENSIONS) or any(
                 host == image_host or host.endswith(f".{image_host}") for image_host in IMAGE_URL_HOSTS
             )
-            if is_image and url not in images:
+            if not is_image:
+                continue
+            url = f"https://{url.split('://', 1)[1]}"
+            if url not in images:
                 images.append(url)
         return images
 

@@ -239,7 +239,9 @@ def test_failed_live_fetch_falls_back_to_official_table():
     live_result, _ = run_table({FOOTY_STANDINGS_ENDPOINT: standings_response(), FOOTY_FIXTURES_ENDPOINT: live})
     official_result, _ = run_table({FOOTY_STANDINGS_ENDPOINT: standings_response()}, live=False)
 
-    assert live_result == official_result
+    notice = "⚠️ <i>Live scores unavailable, showing the official table</i>\n"
+    assert notice in live_result
+    assert live_result.replace(notice, "") == official_result
 
 
 def test_official_tiebreaks_survive_when_no_match_applies():
