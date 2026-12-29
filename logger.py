@@ -51,6 +51,9 @@ def json_formatter(record: dict) -> str:
         "level": record["level"].name,
         "message": record.get("message") or "(No message provided)",
     }
+    # `ddtrace` adds these to every record. The trace ID is "0" for a log written outside any trace.
+    if record.get("dd.trace_id", "0") != "0":
+        log["trace"] = {key: record[key] for key in ("dd.trace_id", "dd.span_id")}
     if log["level"] in ("ERROR", "CRITICAL"):
         serialized = serialize_error(log)
     else:
@@ -80,6 +83,7 @@ def serialize_chat_message(log: dict) -> str:
             "level": log["level"],
             "room": chat_data["room"],
             "user": chat_data["user"],
+            **log.get("trace", {}),
         }
         if chat_data["ip"] and chat_data["ip"] != MISSING_IP_PLACEHOLDER:
             subset["ip"] = chat_data["ip"]
@@ -112,6 +116,7 @@ def serialize_default(log: dict, error: Optional[str] = None) -> str:
         "time": log["time"],
         "level": log["level"],
         "message": log["message"],
+        **log.get("trace", {}),
     }
     if error:
         subset["error"] = error

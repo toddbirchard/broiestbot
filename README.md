@@ -187,9 +187,8 @@ REDIS_PASSWORD=yourRedisPassword
 REDIS_PORT=yourRedisPort
 REDIS_DB=yourRedisDb
 
-# Datadog logging
-DDOG_API_KEY=yourDatadogApiKey
-DDOG_APP_KEY=yourDatadogAppKey
+# Datadog APM (sent through the Agent on the same host; on by default in production only)
+DD_TRACE_ENABLED=true
 ```
 
 `config.py` is the authoritative list of supported environment variables.

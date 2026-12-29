@@ -116,6 +116,18 @@ In a room where the bot is a plain user:
 
 `CHATANGO_ROOMS` and many league dicts in `config.py` (`FOOTY_LEAGUES`, `FOOTY_LIVE_SCORED_LEAGUES`, etc.) keep most entries commented out. Only uncommented entries are active. This is intentional seasonal configuration — comment/uncomment entries rather than deleting them.
 
+### Tracing
+
+`tracing.py` sets up Datadog APM (`ddtrace`). Traces go to the Datadog Agent on the same host, and only when
+`ENVIRONMENT=production`, unless `DD_TRACE_ENABLED` says otherwise. `DD_*` settings can live in `.env`.
+
+- **It must stay the first import in `asgi.py`**: `ddtrace.auto` patches libraries as they're imported.
+- `Bot.on_message` opens one `chat.message` trace per message, and the queries and API calls it causes nest under it.
+  Name a trace with `name_trace`, using a command or feature name and never raw chat.
+- `CredentialFilter` scrubs the Klipy key from every trace, since that key sits in the URL path. Datadog's own
+  redaction covers only query strings. Extend the filter if another API takes its key in the path.
+- JSON logs written during a trace carry `dd.trace_id` and `dd.span_id`, which link them to it in Datadog.
+
 ## Code Style
 
 - **Line length**: 120 characters (`black`, `pyproject.toml`).

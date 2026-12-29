@@ -4,6 +4,7 @@ import os
 from uuid import uuid4
 
 import pytest
+from ddtrace.trace import tracer
 from sqlalchemy.engine import make_url
 
 # Nested conftests can import application modules before pytest_configure runs.
@@ -18,6 +19,9 @@ os.environ.update(
     # Tests never reach a real Redis; ones that need it install `FakeAsyncRedis` via `fake_async_redis`.
     REDIS_HOST="",
 )
+
+# `ddtrace` ships a pytest plugin which loads the tracer before this file runs, too early for `DD_TRACE_ENABLED`.
+tracer.enabled = False
 
 
 def pytest_addoption(parser):
