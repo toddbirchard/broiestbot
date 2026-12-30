@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from logger import LOGGER, _alert_sink, json_formatter
+from logger import LOGGER, _alert_sink, json_formatter, log_formatter
 
 
 def test_json_line_redacts_credentials(tmp_path):
@@ -20,6 +20,60 @@ def test_json_line_redacts_credentials(tmp_path):
         LOGGER.remove(handler)
     message = json.loads(target.read_text())["message"]
     assert "secret-key" not in message and "private" not in message
+
+
+def _log_failure(target, formatter) -> str:
+    """Log a caught exception whose text and local variables both hold a credential."""
+
+    def fail():
+        password = "hunter2"  # noqa: F841 -- must not be written out with the traceback
+        raise ValueError("https://example.test/secret-key/path?token=private {not_a_field} <red>")
+
+    handler = LOGGER.add(target, format=formatter)
+    try:
+        with patch("logger.KLIPY_API_KEY", "secret-key"):
+            try:
+                fail()
+            except ValueError as e:
+                LOGGER.exception(f"Unexpected error: {e}")
+    finally:
+        LOGGER.remove(handler)
+    return target.read_text()
+
+
+@pytest.mark.parametrize("formatter", [log_formatter, json_formatter])
+def test_exceptions_are_logged_with_a_redacted_traceback(tmp_path, formatter):
+    output = _log_failure(tmp_path / "log", formatter)
+
+    assert "Traceback (most recent call last)" in output
+    assert "test_logger.py" in output and "in fail" in output
+    assert "{not_a_field} <red>" in output
+    for secret in ("secret-key", "token=private", "hunter2"):
+        assert secret not in output
+
+
+def test_json_traceback_uses_datadog_error_fields(tmp_path):
+    lines = _log_failure(tmp_path / "log.json", json_formatter).splitlines()
+
+    assert len(lines) == 1, "a traceback must not split the JSON record over several lines"
+    log = json.loads(lines[0])
+    assert log["error.kind"] == "ValueError"
+    assert log["error.stack"].startswith("Traceback")
+    assert log["message"].startswith("Unexpected error:")
+
+
+@pytest.mark.parametrize("formatter", [log_formatter, json_formatter])
+def test_logs_without_an_exception_have_no_traceback(tmp_path, formatter):
+    target = tmp_path / "log"
+    handler = LOGGER.add(target, format=formatter)
+    try:
+        LOGGER.error("plain error")
+        LOGGER.exception("nothing was raised")
+    finally:
+        LOGGER.remove(handler)
+    output = target.read_text()
+    assert len(output.splitlines()) == 2
+    assert "error.stack" not in output and "NoneType" not in output
 
 
 def test_alert_delivery_is_nonblocking_and_deduplicated():

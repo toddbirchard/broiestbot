@@ -27,6 +27,13 @@ class AnthropicClient(BaseLLMClient):
     WEB_FETCH_MAX_USES = 2
     WEB_FETCH_MAX_CONTENT_TOKENS = 8000
 
+    # Some sites block Anthropic's crawler. Pinning `web_fetch` to one gets the whole request rejected
+    # with a 400 carrying this text, rather than a failed fetch the model could work around.
+    BLOCKED_DOMAIN_ERROR = "not accessible to our user agent"
+    BLOCKED_LINK_PROMPT = """
+        15. The user tagging you has included a link, but that site blocks you from opening it. If they are asking about the link, search the web for the same story, or say you can't open it. Never guess at what the page says. If the link is incidental to their message, ignore it and answer normally.
+        """
+
     # A server-side tool loop which hits its iteration cap stops with `pause_turn` and must be
     # re-sent to continue. Chat replies are latency-sensitive, so resumes are kept few.
     MAX_PAUSE_TURN_RESUMES = 2
@@ -143,12 +150,14 @@ class AnthropicClient(BaseLLMClient):
 
     async def _create(self, request: dict, messages: list, images: List[str]):
         """
-        Send the request, dropping the images rather than the whole reply if they're rejected.
+        Send the request, dropping a rejected link or image rather than the whole reply.
 
         An image URL is whatever somebody typed into chat: it can 404, sit behind hotlink
         protection, or point at an HTML page which merely looked like an image. A source Claude
         can't fetch answers with a 400 for the *request*, so without this a bad link costs the
-        user their answer instead of just the picture.
+        user their answer instead of just the picture. A link to a site which blocks Anthropic's
+        crawler is rejected the same way, and costs the fetch tool instead. Each is dropped at most
+        once, so a 400 which survives both is raised.
 
         :param dict request: Fully-built request kwargs.
         :param list messages: The formatted chat history as it was before any image was attached.
@@ -156,18 +165,50 @@ class AnthropicClient(BaseLLMClient):
 
         :returns: Response returned by the Anthropic API.
         """
-        try:
-            return await self.client.beta.messages.create(**request)
-        except BadRequestError as e:
-            if not images:
-                raise
-            # Imported lazily: `logger` imports `clients`, so a module-level import would cycle.
-            from logger import LOGGER
+        # Imported lazily: `logger` imports `clients`, so a module-level import would cycle.
+        from logger import LOGGER
 
-            LOGGER.warning(f"Retrying LLM request without unreadable image(s) {images}: {e}")
-            request["messages"] = messages
-            request["system"] = [block for block in request["system"] if block["text"] != self.vision_prompt]
-            return await self.client.beta.messages.create(**request)
+        can_fetch = any(tool["type"] == self.WEB_FETCH_TOOL_TYPE for tool in request["tools"])
+        while True:
+            try:
+                return await self.client.beta.messages.create(**request)
+            except BadRequestError as e:
+                if can_fetch and self.BLOCKED_DOMAIN_ERROR in str(e):
+                    LOGGER.warning(f"Retrying LLM request without web fetch, as the linked site blocks it: {e}")
+                    self._drop_web_fetch(request)
+                    can_fetch = False
+                elif images:
+                    LOGGER.warning(f"Retrying LLM request without unreadable image(s) {images}: {e}")
+                    self._drop_images(request, messages)
+                    images = []
+                else:
+                    raise
+
+    def _drop_web_fetch(self, request: dict) -> None:
+        """
+        Take the fetch tool off a request, telling the model the link can't be opened.
+
+        :param dict request: Request kwargs, updated in place.
+
+        :returns: None
+        """
+        request["tools"] = [tool for tool in request["tools"] if tool["type"] != self.WEB_FETCH_TOOL_TYPE]
+        request["system"] = [
+            {**block, "text": self.BLOCKED_LINK_PROMPT} if block["text"] == self.link_prompt else block
+            for block in request["system"]
+        ]
+
+    def _drop_images(self, request: dict, messages: list) -> None:
+        """
+        Take the images off a request, along with the rule describing them.
+
+        :param dict request: Request kwargs, updated in place.
+        :param list messages: The formatted chat history as it was before any image was attached.
+
+        :returns: None
+        """
+        request["messages"] = messages
+        request["system"] = [block for block in request["system"] if block["text"] != self.vision_prompt]
 
     def _system_blocks(self, fetch_hosts: Optional[list], room_name: Optional[str]) -> List[dict]:
         """

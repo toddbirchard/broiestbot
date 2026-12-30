@@ -503,3 +503,12 @@ def test_history_of_only_the_bot_has_nothing_to_answer():
     """With nobody else's turn left, the formatted history is empty rather than all prefill."""
     history = [_chat(CHATANGO_BOT_USERNAME, '"@bro mock nugs" lmao'), _chat(CHATANGO_BOT_USERNAME, "@broiestbot sry")]
     assert BaseLLMClient.format_chat_history(history) == []
+
+
+def test_http_images_are_upgraded_to_https():
+    """Claude rejects any image source which isn't HTTPS, and Chatango shares its uploads as `http://`."""
+    urls = "http://ust.chatango.com/um/a/b/user/img/t_1.jpg HTTP://i.imgur.com/a.png https://i.imgur.com/a.png"
+    assert BaseLLMClient.image_urls(urls) == [
+        "https://ust.chatango.com/um/a/b/user/img/t_1.jpg",
+        "https://i.imgur.com/a.png",
+    ]

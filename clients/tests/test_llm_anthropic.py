@@ -334,6 +334,14 @@ def test_history_with_no_user_turn_is_left_alone(client):
 # -------------------------------------------------
 
 
+# The rejection seen in production for a link to a site which blocks Anthropic's crawler.
+BLOCKED_DOMAIN = BadRequestError(
+    "The following domains are not accessible to our user agent: ['dailymail.com', 'dailymail.com'].",
+    response=httpx.Response(400, request=FAKE_REQUEST),
+    body=None,
+)
+
+
 def make_mixed_call(client, *responses):
     """Run a prompt carrying both an image and a readable link."""
     prompt = f"@bro what is this pic {IMAGE} vs https://example.com/x"
@@ -366,6 +374,43 @@ def test_dropping_a_bad_image_keeps_web_fetch(client):
     assert client.link_prompt in system_text(retry)
     assert client.vision_prompt not in system_text(retry)
     assert image_blocks(retry) == []
+
+
+def test_blocked_site_costs_the_fetch_tool_not_the_reply(client):
+    """A site which blocks Anthropic's crawler rejects the whole request; the retry goes without the tool."""
+    prompt = "@bro thoughts? https://www.dailymail.com/story"
+    reply, requests = call(
+        client,
+        BLOCKED_DOMAIN,
+        response(text_block("cant open it")),
+        chat_message=prompt,
+        messages=history(f"<sean>: {prompt}"),
+        fetch_hosts=client.fetchable_hosts(prompt),
+    )
+    assert reply.strip() == "cant open it"
+    assert tool_of_type(requests[0], client.WEB_FETCH_TOOL_TYPE) is not None
+    retry = requests[1]
+    assert tool_of_type(retry, client.WEB_FETCH_TOOL_TYPE) is None
+    assert tool_of_type(retry, client.WEB_SEARCH_TOOL_TYPE) is not None
+    assert client.link_prompt not in system_text(retry)
+    assert client.BLOCKED_LINK_PROMPT in system_text(retry)
+
+
+def test_blocked_site_keeps_the_images(client):
+    _, requests = make_mixed_call(client, BLOCKED_DOMAIN, response(text_block("ok")))
+    assert len(requests) == 2
+    assert image_blocks(requests[1]) == image_blocks(requests[0]) != []
+
+
+def test_blocked_site_and_bad_image_are_each_dropped_once(client):
+    bad_image = BadRequestError("bad image", response=httpx.Response(400, request=FAKE_REQUEST), body=None)
+    reply, requests = make_mixed_call(client, BLOCKED_DOMAIN, bad_image, response(text_block("ok")))
+    assert reply.strip() == "ok"
+    assert image_blocks(requests[2]) == []
+    assert tool_of_type(requests[2], client.WEB_FETCH_TOOL_TYPE) is None
+
+    with pytest.raises(BadRequestError):
+        make_mixed_call(client, BLOCKED_DOMAIN, bad_image, bad_image)
 
 
 def test_the_retry_happens_only_once(client):

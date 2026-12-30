@@ -372,6 +372,9 @@ YOUTUBE_VIDEO_SEARCH_URL = "https://www.youtube.com/watch?v={video_id}"
 # Times to retry a lookup which returned the wrong video, as YouTube's search is inconsistent.
 YOUTUBE_SEARCH_ATTEMPTS = 2
 
+# Describes a video by URL, with no key needed. Fallback for videos which search can't find, as with most Shorts.
+YOUTUBE_OEMBED_ENDPOINT = "https://www.youtube.com/oembed"
+
 # Short canonical URL rendered in link previews.
 YOUTUBE_VIDEO_SHORT_URL = "https://youtu.be/{video_id}"
 

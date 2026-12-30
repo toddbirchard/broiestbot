@@ -6,6 +6,7 @@ from threading import Lock
 from time import monotonic
 from typing import List, Optional, cast
 
+import requests
 from aiohttp import ClientError
 from emoji import emojize
 from http_client import get_http_session
@@ -20,6 +21,7 @@ from config import (
     TWITCH_CLIENT_SECRET,
     TWITCH_STREAMS_ENDPOINT,
     TWITCH_TOKEN_ENDPOINT,
+    YOUTUBE_OEMBED_ENDPOINT,
     YOUTUBE_SEARCH_ATTEMPTS,
     YOUTUBE_SEARCH_COOLDOWN,
     YOUTUBE_SEARCH_FAILURE_THRESHOLD,
@@ -336,6 +338,8 @@ def fetch_youtube_video_by_id(video_id: str) -> Optional[dict]:
     Search occasionally serves a suggestion in place of the video regardless, hence the
     ID check and the retry.
 
+    Search rarely finds Shorts at all, so a video it can't produce is looked up through oEmbed.
+
     :param str video_id: 11-character ID of a YouTube video.
 
     :returns: Optional[dict]
@@ -344,15 +348,51 @@ def fetch_youtube_video_by_id(video_id: str) -> Optional[dict]:
         if _youtube_search_is_paused():
             break
         video_results = search_youtube(YOUTUBE_VIDEO_SEARCH_URL.format(video_id=video_id), max_results=1)
-        if not video_results:
+        if video_results is None:
             continue
+        if not video_results:
+            break
         video = validate_youtube_video(video_results[0])
         if video is None:
             continue
         if video["id"] == video_id:
             return video
         LOGGER.warning(f"YouTube returned video `{video['id']}` while looking up `{video_id}`")
-    return None
+    return fetch_youtube_oembed(video_id)
+
+
+def fetch_youtube_oembed(video_id: str) -> Optional[dict]:
+    """
+    Look a video up through YouTube's oEmbed endpoint, shaped like a search result.
+
+    oEmbed only knows the title, channel & thumbnail, so `format_youtube_video` leaves the rest out.
+
+    :param str video_id: 11-character ID of a YouTube video.
+
+    :returns: Optional[dict]
+    """
+    try:
+        resp = requests.get(
+            YOUTUBE_OEMBED_ENDPOINT,
+            params={"url": YOUTUBE_VIDEO_SEARCH_URL.format(video_id=video_id), "format": "json"},
+            timeout=YOUTUBE_SEARCH_REQUEST_TIMEOUT,
+        )
+        # Private, deleted & embedding-disabled videos all answer with a 4xx.
+        if resp.status_code != 200:
+            LOGGER.warning(f"YouTube oEmbed returned {resp.status_code} for video `{video_id}`")
+            return None
+        details = resp.json()
+        return validate_youtube_video(
+            {
+                "id": video_id,
+                "title": details.get("title"),
+                "thumbnails": [details.get("thumbnail_url")],
+                "channel": details.get("author_name"),
+            }
+        )
+    except (RequestException, ValueError, AttributeError) as e:
+        LOGGER.warning(f"YouTube oEmbed lookup failed for video `{video_id}`: {type(e).__name__}: {e}")
+        return None
 
 
 def generate_youtube_video_preview(chat_message: str) -> Optional[str]:

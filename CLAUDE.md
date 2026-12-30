@@ -180,6 +180,8 @@ Either way the newest images win, capped at `VISION_MAX_IMAGES` (2, defined on `
 
 `image_urls` classifies a link as an image by `IMAGE_FILE_EXTENSIONS` against the **path only** (Giphy always appends `?cid=`), or by `IMAGE_URL_HOSTS` matched on host or subdomain, which is what catches the extensionless ones (Twitter puts the format in `?format=jpg`).
 
+`image_urls` also upgrades `http://` links to `https://`: Claude rejects any other image source, and Chatango shares its own uploads as `http://`.
+
 Two things constrain this path, both implemented once per provider:
 
 - Images are **hoisted onto the last `user` turn** (`_attach_images`), not rewritten into whichever message carried the link. The bot posts images itself via `!gif`, and an `assistant` turn cannot hold an image part. The caller's message list is copied, never mutated.
@@ -222,7 +224,7 @@ Claude uses the server-side `web_fetch` tool, pinned via `allowed_domains`:
 
 - Dynamic filtering runs code execution server-side, so responses contain `code_execution_tool_result` blocks. Do **not** also declare a `code_execution` tool — a second execution environment confuses the model.
 - A tool loop which hits its iteration cap stops with `stop_reason == "pause_turn"`; the turn is re-sent unchanged (no extra user message) up to `MAX_PAUSE_TURN_RESUMES` times.
-- A blocked host comes back as a `web_fetch_tool_result` whose content is `web_fetch_tool_result_error` with `error_code: "url_not_allowed"` — an ordinary HTTP 200, not a raised exception.
+- A blocked host comes back as a `web_fetch_tool_result` whose content is `web_fetch_tool_result_error` with `error_code: "url_not_allowed"` — an ordinary HTTP 200, not a raised exception. A site which blocks Anthropic's crawler is different: naming it in `allowed_domains` gets the whole request a 400 (`BLOCKED_DOMAIN_ERROR`), so `_create` re-sends once without `web_fetch` and with `BLOCKED_LINK_PROMPT` in place of the link rules.
 
 ChatGPT reads links with the same unfiltered `web_search` tool it always carries:
 
@@ -253,6 +255,10 @@ Three guardrails hang off that choke point:
 - **Repeated failures pause lookups.** YouTube refusing to be scraped lasts minutes, not one
   request, so `YOUTUBE_SEARCH_FAILURE_THRESHOLD` consecutive failures stop lookups being attempted
   for `YOUTUBE_SEARCH_COOLDOWN` seconds. Any readable scrape clears the count.
+
+A linked video which search can't find (most Shorts) is looked up through YouTube's keyless oEmbed
+endpoint by `fetch_youtube_oembed`, which knows only the title, channel and thumbnail. It also covers
+links while search is paused.
 
 A failed `?<query>` search answers with `YOUTUBE_FAILURE_RESPONSE` rather than staying silent — the
 user explicitly asked. An automatic link preview stays silent, since nobody asked for it.
@@ -321,7 +327,7 @@ leave `live` off and render exactly as before.
 - **No team filter.** `fetch_live_league_fixtures` skips `filter_league_fixtures` on purpose, because a
   table needs every match. Reuse it, not `live.py:fetch_live_fixtures`, if this is extended to a
   team-filtered league such as La Liga.
-- A failed live fetch falls back to the official table without saying so.
+- A failed live fetch falls back to the official table, under a "Live scores unavailable" line.
 
 ### Sumo
 
@@ -542,7 +548,7 @@ The one exception is the upcoming-fixtures path: a team-filtered league can't us
 - **Type hints**: Used throughout; mypy targets Python 3.12.
 - **Docstrings**: reST-style `:param:` / `:returns:` on non-trivial functions.
 - **Emoji**: always `emojize(..., language="en")` from the `emoji` package.
-- **Logging**: Always use `from logger import LOGGER` (Loguru-backed). Never use `print` in production paths.
+- **Logging**: Always use `from logger import LOGGER` (Loguru-backed). Never use `print` in production paths. `LOGGER.exception` tracebacks are rendered and redacted in `logger.py:_redact`; don't use Loguru's `{exception}`, which skips the redaction.
 - **Environment**: `ENVIRONMENT=production` joins `CHATANGO_ROOMS`; anything else joins only `CHATANGO_TEST_ROOM`.
 
 ## Commits & Pull Requests

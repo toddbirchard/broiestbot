@@ -72,7 +72,7 @@ async def league_table_standings(league_id: int, live: bool = False) -> Optional
     API-Football's standings only refresh about hourly, so they never include matches in play. With
     `live`, the league's in-play fixtures are fetched alongside them and applied at their current
     score, re-ranking the table as if every live match ended now. A failed live fetch falls back to
-    the official table.
+    the official table, and says so.
 
     :param int league_id: ID of league to get table standings for.
     :param bool live: Whether to apply matches in play to the table.
@@ -92,6 +92,8 @@ async def league_table_standings(league_id: int, live: bool = False) -> Optional
             standings = league_table_response[0]["league"]["standings"][0]
             live_matches = live_matches_by_team(live_fixtures or [])
             standings_table = "\n\n\n\n"
+            if live and live_fixtures is None:
+                standings_table += ":warning: <i>Live scores unavailable, showing the official table</i>\n"
             if live_matches:
                 # Each match in play indexes both of its teams.
                 matches_in_play = len(live_matches) // 2
