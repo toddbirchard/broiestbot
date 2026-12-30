@@ -47,6 +47,10 @@ CHATANGO_BOT_USERNAME = "broiestbot"
 CHATANGO_BOT_NICKNAME = "bro"
 BOT_RESTART_DELAY = 5
 
+# Seconds to wait before rejoining a room. Doubles after each failed attempt, up to the maximum.
+ROOM_RECONNECT_DELAY = 3
+ROOM_RECONNECT_MAX_DELAY = 60
+
 # Matches an `@` mention of the bot by either its username or nickname, case-insensitively.
 # Names are ordered longest-first so the full username wins over the nickname it starts with,
 # and the trailing lookahead keeps `@brotherhood` from reading as a mention of `@bro`.
