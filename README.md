@@ -84,7 +84,7 @@ make clean    # remove caches, logs, & the virtualenv
 
 For integration tests, export \`TEST_MYSQL_URI\` using the \`mysql+pymysql\` driver and a dedicated test server with a trusted CA. Run \`make integration\`. The account needs permission to create and drop a temporary database. Each run creates its own randomly named schema, seeds triggers and removes that schema on teardown. The database name in the URL is ignored. CI runs this suite on every pull request against a throwaway MySQL container.
 
-On the UNIX socket, \`/live\` checks the supervisor. The default endpoint returns 200 once at least one room has completed its handshake and remains connected. It returns 503 during startup or when no room is available. An unexpected client exit triggers a retry after five seconds.
+On the UNIX socket, \`/live\` checks the supervisor. The default endpoint returns 200 once at least one room has completed its handshake and remains connected. It returns 503 during startup or when no room is available. An unexpected client exit triggers a retry after five seconds. A room which loses its connection is rejoined after three seconds, and failed attempts are retried with a delay which grows to a minute.
 
 Both persistence flags default to off. Use true or false, yes or no, on or off, or 1 or 0. These flags control database writes. Operational logs separately include messages and available IPs. Production error alerts send the source location through a bounded background queue when Twilio is configured. Repeated alerts from one location are suppressed for a minute.
 

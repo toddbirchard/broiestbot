@@ -126,6 +126,7 @@ from .moderation import (
     check_blacklisted_users,
 )
 from .moderation.users import ignored_user, is_user_ignored
+from .room import ReconnectingRoom
 
 # Links which get a message deleted wherever in it they appear.
 BANNED_PHRASES = (
@@ -186,7 +187,7 @@ class Bot(chatango.Client):
     """Chatango bot."""
 
     def __init__(self, username: str = "", password: str = "", rooms: Optional[list] = None):
-        super().__init__(username=username, password=password, rooms=rooms or [])
+        super().__init__(username=username, password=password, rooms=rooms or [], room_class=ReconnectingRoom)
         self.bot_username = username
         self.ready_rooms: set[str] = set()
         self._reminders_started = False
@@ -194,6 +195,7 @@ class Bot(chatango.Client):
     async def on_disconnect(self, room: Room) -> None:
         """Await a fresh handshake before reporting a reconnected room as ready."""
         self.ready_rooms.discard(room.name)
+        LOGGER.warning(f"Disconnected from room `{room.name}`.")
 
     async def on_started(self):
         """Initialize bot font and color settings across all connected rooms, and start delivering reminders."""

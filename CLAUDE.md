@@ -482,6 +482,15 @@ same way (refusal, rate limit, silent 400, outage) as a chat prompt.
   `!fight` tries the MMA feed first and sends any name it doesn't know (most boxers) to an LLM
   lookup.
 
+### Reconnecting
+
+`Bot` joins rooms as `broiestbot/room.py:ReconnectingRoom`. `chatango-lib` reconnects after a dropped connection,
+but if that attempt fails, its `Room.listen` raises and the room's task ends for good. The client keeps running
+without the room, so `asgi.py`'s restart loop never notices. The subclass retries until it gets back in, with a delay
+doubling from `ROOM_RECONNECT_DELAY` to `ROOM_RECONNECT_MAX_DELAY`. It stops only for a deliberate `disconnect()` or
+when Chatango denies access. Drops and failed attempts are logged as warnings: the library's own logs don't go through
+Loguru, so without these an outage leaves no log line in Datadog.
+
 ### Room Privileges
 
 Chatango grants moderator powers **per room**, so the bot must not assume it can moderate everywhere. `broiestbot/moderation/privileges.py` exposes `bot_privilege_level(room)` and `bot_is_moderator(room)`, both reading `Room.get_level()` and failing closed (`PrivilegeLevel.USER`) when the level can't be determined.
