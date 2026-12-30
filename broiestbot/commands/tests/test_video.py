@@ -140,6 +140,27 @@ def reset_youtube_circuit_breaker():
     video._youtube_paused_until = 0.0
 
 
+class FakeOembed:
+    """Stand-in for `requests.get` which records oEmbed lookups; answers 404 unless given details."""
+
+    def __init__(self):
+        self.status_code = 404
+        self.details: object = None
+        self.calls: List[dict] = []
+
+    def __call__(self, url: str, params: dict, timeout: float) -> SimpleNamespace:
+        self.calls.append({"url": url, "params_url": params["url"], "format": params["format"]})
+        return SimpleNamespace(status_code=self.status_code, json=lambda: self.details)
+
+
+@pytest.fixture(autouse=True)
+def oembed(monkeypatch) -> FakeOembed:
+    """Keep every test off YouTube's real oEmbed endpoint."""
+    fake = FakeOembed()
+    monkeypatch.setattr("broiestbot.commands.video.requests.get", fake)
+    return fake
+
+
 @pytest.fixture
 def youtube_search(monkeypatch) -> FakeYoutubeSearch:
     """Patch `YoutubeSearch` to return a canned video result."""
@@ -257,6 +278,44 @@ def test_video_without_search_results_has_no_preview(youtube_search_without_resu
     """A video YouTube's search can't surface is skipped rather than half-rendered."""
     assert generate_youtube_video_preview(f"https://youtu.be/{VIDEO_ID}") is None
     assert youtube_search_without_results.unique_queries == {CANONICAL_URL}
+
+
+OEMBED_DETAILS = {
+    "title": "Dog does a backflip",
+    "author_name": "Dog Channel",
+    "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+}
+
+
+def test_short_missing_from_search_is_previewed_from_oembed(youtube_search_without_results, oembed):
+    """Search rarely finds Shorts, so the preview comes from oEmbed after a single search."""
+    oembed.status_code, oembed.details = 200, OEMBED_DETAILS
+    preview = generate_youtube_video_preview(f"https://www.youtube.com/shorts/{VIDEO_ID}")
+
+    assert youtube_search_without_results.query == CANONICAL_URL
+    assert oembed.calls == [{"url": "https://www.youtube.com/oembed", "params_url": CANONICAL_URL, "format": "json"}]
+    for value in (*OEMBED_DETAILS.values(), f"https://youtu.be/{VIDEO_ID}"):
+        assert value in preview
+    assert "None" not in preview and "Duration" not in preview
+
+
+def test_oembed_covers_a_search_outage(monkeypatch, oembed):
+    """oEmbed is a separate endpoint, so a search page which can't be scraped doesn't cost the preview."""
+    oembed.status_code, oembed.details = 200, OEMBED_DETAILS
+    monkeypatch.setattr("broiestbot.commands.video.YoutubeSearch", ExplodingYoutubeSearch(ValueError("no blob")))
+
+    assert OEMBED_DETAILS["title"] in generate_youtube_video_preview(f"https://youtu.be/{VIDEO_ID}")
+
+
+def test_oembed_is_not_asked_about_a_video_search_found(youtube_search, oembed):
+    generate_youtube_video_preview(f"https://youtu.be/{VIDEO_ID}")
+    assert oembed.calls == []
+
+
+@pytest.mark.parametrize("details", [None, [], {}, {"title": "No thumbnail"}])
+def test_unusable_oembed_reply_has_no_preview(details, youtube_search_without_results, oembed):
+    oembed.status_code, oembed.details = 200, details
+    assert generate_youtube_video_preview(f"https://youtu.be/{VIDEO_ID}") is None
 
 
 def test_unrelated_search_result_has_no_preview(monkeypatch):
