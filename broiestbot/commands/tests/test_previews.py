@@ -12,9 +12,9 @@ from urllib.parse import urlparse
 
 import pytest
 from aiohttp import ClientConnectionError
+from http_client import is_public_host
 
 from broiestbot.commands.previews import (
-    _is_public_host,
     format_link_preview,
     generate_link_preview,
     metadata_url,
@@ -45,7 +45,7 @@ def html_response(html: str = OG_PAGE, status: int = 200, headers: Optional[dict
 
 def public_hosts():
     """Treat every host as public, so tests never touch DNS."""
-    return patch(f"{MODULE}._is_public_host", AsyncMock(return_value=True))
+    return patch(f"{MODULE}.is_public_host", AsyncMock(return_value=True))
 
 
 # Picking the link
@@ -293,7 +293,7 @@ def test_redirect_to_private_host_refused():
     """A public link which redirects inward must not be followed."""
     redirect = FakeResponse(status=302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
     with patch_http_session(MODULE, redirect, html_response()) as session_mock:
-        with patch(f"{MODULE}._is_public_host", AsyncMock(side_effect=[True, False])):
+        with patch(f"{MODULE}.is_public_host", AsyncMock(side_effect=[True, False])):
             assert asyncio.run(generate_link_preview(URL)) is None
     assert len(session_mock.return_value.calls) == 1
 
@@ -361,7 +361,7 @@ def test_reads_only_up_to_the_head():
     ],
 )
 def test_ip_literals(host: str, expected: bool):
-    assert asyncio.run(_is_public_host(host)) is expected
+    assert asyncio.run(is_public_host(host)) is expected
 
 
 def _addrinfo(*ips: str):
@@ -372,7 +372,7 @@ def test_hostname_resolving_anywhere_private_is_refused():
     async def check():
         loop = asyncio.get_running_loop()
         with patch.object(loop, "getaddrinfo", AsyncMock(return_value=_addrinfo("93.184.215.14", "10.0.0.1"))):
-            return await _is_public_host("sneaky.example.com")
+            return await is_public_host("sneaky.example.com")
 
     assert asyncio.run(check()) is False
 
@@ -381,7 +381,7 @@ def test_hostname_resolving_publicly_is_allowed():
     async def check():
         loop = asyncio.get_running_loop()
         with patch.object(loop, "getaddrinfo", AsyncMock(return_value=_addrinfo("93.184.215.14"))):
-            return await _is_public_host("example.com")
+            return await is_public_host("example.com")
 
     assert asyncio.run(check()) is True
 
@@ -390,7 +390,7 @@ def test_unresolvable_hostname_is_refused():
     async def check():
         loop = asyncio.get_running_loop()
         with patch.object(loop, "getaddrinfo", AsyncMock(side_effect=OSError("nodename nor servname"))):
-            return await _is_public_host("nope.invalid")
+            return await is_public_host("nope.invalid")
 
     assert asyncio.run(check()) is False
 

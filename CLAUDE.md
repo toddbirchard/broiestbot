@@ -111,7 +111,7 @@ Every chat message runs through `on_message`, so the work it does per message is
 - **`clients/__init__.py`** — Manages shared SDK clients and lazy factories (Redis, Twilio, GCS, Wikipedia sync + async, IMDB, Reddit, Genius, PSN, and the LLM provider). Import from here rather than re-instantiating. The exception is redgifs: `redgifs.aio.API` opens an `aiohttp.ClientSession` in its constructor, so it needs a running loop and is built lazily by `commands/afterdark.py:get_redgifs_client` (which also caches its auth token) and closed on lifespan shutdown.
 - **`database/models.py`** — ORM models: `Command`, `Phrase`, `Chat`, `ChatangoUser`, `Weather`, `PollResult`, `Sport`, `League`.
 - **`config.py`** — All configuration and constants loaded from `.env`. Includes hundreds of league/team IDs and API endpoints. Import constants from here; never hardcode them.
-- **`http_client.py`** — Shared `aiohttp` session (`get_http_session`, `request_timeout`, `close_http_session`) used by every HTTP-backed command.
+- **`http_client.py`** — Shared `aiohttp` session (`get_http_session`, `request_timeout`, `close_http_session`) used by every HTTP-backed command, plus `is_public_host`, the SSRF check for fetching URLs typed into chat.
 - **`redis_client.py`** — Shared async Redis client (`get_async_redis`, `close_async_redis`) with a circuit breaker; see "Redis" below.
 
 Tests live beside the code they cover (`broiestbot/commands/<domain>/tests/`), with DB-level tests in the top-level `tests/`. Async code is driven with `asyncio.run(...)` rather than a pytest asyncio plugin; `tests/aiohttp_mocks.py` provides `patch_http_session` / `FakeResponse` for faking a command module's HTTP calls.
@@ -137,6 +137,7 @@ Tests live beside the code they cover (`broiestbot/commands/<domain>/tests/`), w
 
 - **`base.py`** — `BaseLLMClient`: the persona prompt, `system_prompt`, `fetchable_hosts`, `format_chat_history`, `format_response_for_html`, `LLMRefusalError`, and the vision gate (`_vision_images`, `image_urls`, `vision_prompt`). Everything here is provider-agnostic by definition; nothing provider-specific belongs in it. `generate_response` takes the raw `chat_message` alongside the formatted history so a provider can gate on the sender's own words — used for both link reading and vision.
 - **`anthropic.py` / `openai.py`** — one subclass each, owning that provider's SDK client, model, request shape, link-reading tool and reply parsing.
+- **`animation.py`** — samples a GIF or animated WebP into stills (see "Vision").
 - **`__init__.py`** — `LLMClient()` is now a *factory*, not a class: it reads `LLM_TYPE`, looks it up in `LLM_CLIENTS` and returns a `BaseLLMClient`. An unknown value raises `ValueError` at import time rather than picking a provider silently. Adding a third provider is a subclass plus a row in `LLM_CLIENTS`.
 
 Model ids live in `config.py` (`ANTHROPIC_LLM_MODEL`, `CHATGPT_LLM_MODEL`), not in the client classes.
@@ -184,12 +185,24 @@ Either way the newest images win, capped at `VISION_MAX_IMAGES` (2, defined on `
 Two things constrain this path, both implemented once per provider:
 
 - Images are **hoisted onto the last `user` turn** (`_attach_images`), not rewritten into whichever message carried the link. The bot posts images itself via `!gif`, and an `assistant` turn cannot hold an image part. The caller's message list is copied, never mutated.
-- An image URL is whatever somebody typed into chat, so it can 404, sit behind hotlink protection, or be an HTML page that merely looked like an image. Both APIs reject the **whole request** with a 400 for any of those, so each subclass's `_create` catches `BadRequestError`, strips the images and the `vision_prompt` rule, and re-sends once — a bad link costs the picture, not the answer. A 400 on a request that carried no images is re-raised as the real error it is.
+- An image URL is whatever somebody typed into chat, so it can 404, sit behind hotlink protection, or be an HTML page that merely looked like an image. Both APIs reject the **whole request** with a 400 for any of those, so each subclass's `_create` catches `BadRequestError`, restores the original history without images, drops the `vision_prompt` rule, and re-sends once — a bad link costs the picture, not the answer. A 400 on a request that carried no images is re-raised as the real error it is.
 
 The two providers differ in shape and in what they let you tune:
 
 - **ChatGPT** attaches `input_image` parts at `detail: "low"` (~85 tokens each) — an explicit, cheap-vision knob with no equivalent on the other side.
-- **Claude** attaches `image` content blocks with a `url` source and fetches the image itself, the same way `web_fetch` fetches a page. There is no `detail` knob: token cost scales with the image's own resolution instead, so `VISION_MAX_IMAGES` is the only lever controlling vision's cost on this path.
+- **Claude** attaches `image` content blocks with a `url` source and fetches the image itself, the same way `web_fetch` fetches a page (animation frames are sent as `base64` sources instead). There is no `detail` knob: token cost scales with the image's own resolution instead, so `VISION_MAX_IMAGES` is the only lever controlling vision's cost on this path.
+
+**Animations are sent as frames.** Neither API plays one: Claude reads only a GIF's first frame, and
+OpenAI documents support for non-animated GIFs only. So `BaseLLMClient._load_images` has
+`clients/llm/animation.py:fetch_animation` download the newest animated GIF or WebP into memory and
+sample up to `LLM_ANIMATION_MAX_FRAMES` stills, spaced evenly by *time* and always including the first
+and last frame. They go out in order behind a text label giving their timestamps.
+
+- Only one animation per prompt is expanded; a second one stays a plain URL.
+- Everything fits in `LLM_ANIMATION_TIMEOUT`, `LLM_ANIMATION_MAX_BYTES` and `LLM_ANIMATION_MAX_PIXELS`
+  (width x height x frames). Past any of those, or on any other failure, the URL is sent as before.
+- The bot fetches these itself, so every redirect hop is checked with `is_public_host`.
+- Format is sniffed from the file's signature. Links ending in `.jpg`, `.jpeg` or `.png` are never downloaded.
 
 #### Web search
 
@@ -277,7 +290,7 @@ first; phrases match a whole message exactly, so the two never compete.
   re-checked on every redirect hop, so a short link can't reach an excluded host or URL. Links posted by other bots are
   ignored, like the YouTube preview, so two previewing bots can't feed each other.
 - **No SSRF.** The URL is whatever somebody typed, fetched from the bot's own server. Every hop is
-  checked by `_is_public_host` (every resolved address must be `is_global`), and redirects are
+  checked by `http_client.is_public_host` (every resolved address must be `is_global`), and redirects are
   followed by hand (`allow_redirects=False`, up to `LINK_PREVIEW_MAX_REDIRECTS`) so a public link
   can't bounce the bot onto `localhost` or a cloud metadata endpoint. The check and the connection
   resolve separately, so DNS rebinding is not covered.

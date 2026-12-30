@@ -1,6 +1,8 @@
 """Shared `aiohttp` session used for all outbound HTTP requests made by bot commands."""
 
 import asyncio
+import ipaddress
+import socket
 from typing import Optional
 
 import aiohttp
@@ -65,6 +67,36 @@ def request_timeout(seconds: float) -> aiohttp.ClientTimeout:
     :returns: aiohttp.ClientTimeout
     """
     return aiohttp.ClientTimeout(total=seconds)
+
+
+async def is_public_host(host: str) -> bool:
+    """
+    Check a host resolves only to public internet addresses.
+
+    Fails closed: a host which doesn't resolve, or resolves to *any* loopback, private, link-local
+    or otherwise reserved address, is refused. Anything fetching a URL typed into chat must check
+    every hop with this first, or a link could have the bot probing its own network.
+
+    :param str host: Hostname or IP literal.
+
+    :returns: bool
+    """
+    try:
+        addresses = [ipaddress.ip_address(host.strip("[]"))]
+    except ValueError:
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except OSError:
+            return False
+        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not addresses:
+        return False
+    for address in addresses:
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if not address.is_global or address.is_multicast:
+            return False
+    return True
 
 
 async def close_http_session() -> None:

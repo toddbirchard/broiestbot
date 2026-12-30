@@ -443,6 +443,24 @@ IMAGE_URL_HOSTS = (
     "cdn.hackersandslackers.com",
 )
 
+# Animated images for the LLM
+# -------------------------------------------------
+# Neither provider's API plays an animation: Claude reads only the first frame, and OpenAI documents
+# support for non-animated GIFs only. `clients/llm/animation.py` therefore downloads a GIF (or animated
+# WebP) and sends the model stills sampled across its whole length instead.
+#
+# Stills sampled per animation. More catches quicker moments, at the cost of tokens & latency.
+LLM_ANIMATION_MAX_FRAMES = 10
+# Longest edge of each still, in pixels. Claude bills an image by its area, so this caps the cost.
+LLM_ANIMATION_FRAME_SIZE = 384
+# Somebody is waiting on a reply, so everything (download & decoding) must fit in this many seconds.
+LLM_ANIMATION_TIMEOUT = 8
+LLM_ANIMATION_MAX_BYTES = 15 * 1024 * 1024
+LLM_ANIMATION_MAX_REDIRECTS = 5
+# Most pixels decoded per animation (width x height x frames), so a small file can't unpack into
+# minutes of work. A 500x500 GIF may run to 400 frames.
+LLM_ANIMATION_MAX_PIXELS = 100_000_000
+
 # Generic link previews
 # -------------------------------------------------
 # Any link in chat which no dedicated preview handler claims is previewed from the page's own
